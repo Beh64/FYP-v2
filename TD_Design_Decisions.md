@@ -58,10 +58,16 @@ These were not in the earlier decisions. They bring the TD in line with the URS.
 
 ## 4. What is reused from v1.1
 
-Figures 3, 7, 8, 9, 10, 11, 12, 13 (page 1), 14, 15, 16, 18, 35 to 39 (planned portal screens) and 40 are the original images. They were checked for conflicts with the decisions but not redrawn. Figure 35 (customer portal) shows "1 passkey" in the security status, which the text now describes as optional.
+Figures 3, 7, 11, 12 (page 1), 13 (page 1), 14, 15, 16, 18, 35, 37, 38, 39 and 40 are the original images. Every one was read with OCR and checked against the decisions for stale terms (passkey, PayNow, mutual TLS, integrity MAC, checksum, blocklist, device, prototype). Four others had conflicts and were redrawn:
+
+- **Figure 8** (analyst activity): removed "device" from related-payment checks and "optional blocklist entry".
+- **Figure 9** (admin activity): key task now says rotate or revoke one of the three managed keys.
+- **Figure 10** (create session sequence) and **Figure 12 page 2**: removed the integrity MAC steps. Figure 12 page 2 also no longer returns the fraud check to the outcome page.
+- **Figure 36** (merchant dashboard): the example risk reasons no longer mention "new device".
+
+Figure 35 (customer portal) shows "1 passkey" in the security status. The text describes it as optional.
 
 ## 5. Open items
 1. Confirm the five PRD differences in Section 5.5 with the supervisor, in particular QR payment in Minimum (PRD PAY-07 is Stretch).
 2. Open the .docx in Word and update fields (right-click the contents, Update Field). Page numbers in the contents are blank until then.
-3. Check layout in Word. The file was assembled with a script, and no Word or PDF renderer was available to check pagination.
-4. Check the reused figures listed in section 4 once more against the final text.
+3. Check layout in Word. The file was assembled with a script, and no Word or PDF renderer was available to check pagination. Figure sizes were checked against the page margins (none oversize).
