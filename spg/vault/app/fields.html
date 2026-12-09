@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SPG card fields</title>
+<style>
+body{margin:0;font:14px system-ui,sans-serif;color:#222;background:#fafafa}
+form{border:2px dashed #555;border-radius:6px;padding:12px;background:#fafafa}
+label{display:block;font-size:13px;margin:8px 0 3px}
+input{width:100%;box-sizing:border-box;height:34px;border:2px solid #888;border-radius:3px;padding:0 10px;font-size:14px}
+.row{display:flex;gap:14px}.row>div{flex:1}
+small{display:block;margin-top:8px;color:#555}
+#err{color:#9b1c1c;font-size:13px;min-height:18px;margin-top:6px}
+button{display:none}
+</style></head><body>
+<form id="f" autocomplete="off">
+  <label for="n">Card number</label><input id="n" inputmode="numeric" placeholder="4242 4242 4242 4242" required>
+  <div class="row"><div><label for="e">Expiry (MM/YY)</label><input id="e" placeholder="12/30" required></div>
+  <div><label for="c">Security code</label><input id="c" inputmode="numeric" placeholder="CVC" required></div></div>
+  <small>Served by spg-vault. Encrypted with AES-256-GCM before it is stored.</small>
+  <div id="err" role="alert"></div><button type="submit">tokenise</button>
+</form>
+<script>
+const ALLOWED = __ALLOWED__;
+const parent_origin = new URLSearchParams(location.search).get('origin');
+const target = ALLOWED.includes(parent_origin) ? parent_origin : null;
+const f = document.getElementById('f'), err = document.getElementById('err');
+document.getElementById('n').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g,'').slice(0,19).replace(/(.{4})/g,'$1 ').trim(); });
+async function tokenise() {
+  err.textContent = '';
+  const r = await fetch('/vault/tokens', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({number: n.value, exp: e.value, cvc: c.value})});
+  const j = await r.json();
+  if (!r.ok) { err.textContent = j.detail || 'Card not accepted'; return null; }
+  if (target) parent.postMessage({type:'spg-card-token', ...j}, target);
+  return j;
+}
+f.addEventListener('submit', ev => { ev.preventDefault(); tokenise(); });
+window.addEventListener('message', async ev => {
+  if (ev.origin !== target || !ev.data || ev.data.type !== 'spg-tokenise') return;
+  const j = await tokenise();
+  if (!j) parent.postMessage({type:'spg-card-error', message: err.textContent}, target);
+});
+</script></body></html>

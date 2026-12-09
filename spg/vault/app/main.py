@@ -1,0 +1,306 @@
+"""spg-vault: the only service that sees card numbers. Tokenises cards, keeps them encrypted (AES-256-GCM
+envelope encryption with a versioned master key) and talks to the Simulated Acquirer."""
+import json, os, re, secrets, time, threading
+from datetime import datetime, timezone
+
+import httpx
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.keywrap import aes_key_wrap, aes_key_unwrap
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from sqlalchemy import ForeignKey, LargeBinary, String, create_engine, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+
+from spgcommon.crypto import Keyring, b64, ec_verify, hmac_hex, internal_headers, seal, unb64, unseal, verify_internal
+
+DATABASE_URL = os.getenv("VAULT_DATABASE_URL", "sqlite:///./data/vault.db")
+SEALING_SECRET = os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me")
+SECRETS_DIR = os.getenv("SECRETS_DIR", "./data/secrets")
+ACQUIRER_URL = os.getenv("ACQUIRER_URL", "http://127.0.0.1:8002")
+FINGERPRINT_SECRET = os.getenv("FINGERPRINT_SECRET", "dev-fingerprint-secret").encode()
+ALLOWED_PARENTS = [o for o in os.getenv("ALLOWED_PARENT_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if o]
+ACQUIRER_TIMEOUT = float(os.getenv("ACQUIRER_TIMEOUT", "10"))
+
+if DATABASE_URL.startswith("sqlite"):
+    os.makedirs("data", exist_ok=True)
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {})
+SessionLocal = sessionmaker(engine, expire_on_commit=False)
+keyring = Keyring(os.path.join(SECRETS_DIR, "service_hmac.json"), SEALING_SECRET)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class MasterKeyVersion(Base):
+    __tablename__ = "master_key_version"
+    version: Mapped[str] = mapped_column(String(20), primary_key=True)
+    status: Mapped[str] = mapped_column(String(10))  # ACTIVE, RETIRED, REVOKED
+    sealed_key: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+    revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+
+
+class DataKey(Base):
+    __tablename__ = "data_key"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    wrapped_dek: Mapped[bytes] = mapped_column(LargeBinary)
+    kek_version: Mapped[str] = mapped_column(ForeignKey("master_key_version.version"))
+
+
+class CardToken(Base):
+    __tablename__ = "card_token"
+    token: Mapped[str] = mapped_column(String(40), primary_key=True)
+    last4: Mapped[str] = mapped_column(String(4))
+    brand: Mapped[str] = mapped_column(String(20))
+    exp_month: Mapped[int]
+    exp_year: Mapped[int]
+    country: Mapped[str] = mapped_column(String(2))
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+
+
+class EncryptedPan(Base):
+    __tablename__ = "encrypted_pan"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    token: Mapped[str] = mapped_column(ForeignKey("card_token.token"), unique=True)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    dek_id: Mapped[str] = mapped_column(ForeignKey("data_key.id"))
+
+
+Base.metadata.create_all(engine)
+
+# Published test cards only (ENC-08): number -> (country, brand)
+TEST_CARDS = {
+    "4242424242424242": ("SG", "Visa"), "4111111111111111": ("SG", "Visa"), "5555555555554444": ("SG", "Mastercard"),
+    "4000000000000002": ("SG", "Visa"), "4000000000009995": ("US", "Visa"), "4000000000009987": ("US", "Visa"),
+    "4000000000000341": ("US", "Visa"), "4000000000000101": ("US", "Visa"),
+    "4000056655665556": ("SG", "Visa"), "5200828282828210": ("SG", "Mastercard"), "2223003122003222": ("SG", "Mastercard"),
+    "378282246310005": ("SG", "Amex"), "6011111111111117": ("SG", "Discover"), "3056930009020004": ("SG", "Diners"),
+}
+_cvc: dict[str, tuple[str, float]] = {}   # CVC kept in memory only, 60 s
+_lock = threading.Lock()
+_acq_pub: dict[str, str] = {}
+
+app = FastAPI(title="spg-vault")
+
+
+def luhn(n: str) -> bool:
+    s, alt = 0, False
+    for d in reversed(n):
+        d = int(d)
+        if alt:
+            d = d * 2 - 9 if d * 2 > 9 else d * 2
+        s, alt = s + d, not alt
+    return s % 10 == 0
+
+
+# ----------------------------------------------------------------- key manager
+def ensure_master(db: Session):
+    if not db.scalars(select(MasterKeyVersion)).first():
+        db.add(MasterKeyVersion(version="kek-v1", status="ACTIVE", sealed_key=seal(SEALING_SECRET, secrets.token_bytes(32))))
+        db.commit()
+
+
+def active_kek(db: Session):
+    mk = db.scalars(select(MasterKeyVersion).where(MasterKeyVersion.status == "ACTIVE").order_by(MasterKeyVersion.created_at.desc())).first()
+    return mk.version, unseal(SEALING_SECRET, mk.sealed_key)
+
+
+def kek_for(db: Session, version: str):
+    mk = db.get(MasterKeyVersion, version)
+    if not mk or mk.status == "REVOKED":
+        raise HTTPException(409, "master key version is revoked")
+    return unseal(SEALING_SECRET, mk.sealed_key)
+
+
+with SessionLocal() as _s:
+    ensure_master(_s)
+
+
+def encrypt_card(db: Session, pan: str, token: str):
+    ver, kek = active_kek(db)
+    dek = secrets.token_bytes(32)
+    dk = DataKey(id="dek_" + secrets.token_hex(8), wrapped_dek=aes_key_wrap(kek, dek), kek_version=ver)
+    db.add(dk)
+    db.flush()
+    nonce = secrets.token_bytes(12)
+    db.add(EncryptedPan(id="pan_" + secrets.token_hex(8), token=token, ciphertext=AESGCM(dek).encrypt(nonce, pan.encode(), token.encode()), nonce=nonce, dek_id=dk.id))
+
+
+def decrypt_card(db: Session, token: str) -> str:
+    row = db.scalars(select(EncryptedPan).where(EncryptedPan.token == token)).first()
+    if not row:
+        raise HTTPException(404, "unknown token")
+    dk = db.get(DataKey, row.dek_id)
+    dek = aes_key_unwrap(kek_for(db, dk.kek_version), dk.wrapped_dek)
+    return AESGCM(dek).decrypt(row.nonce, row.ciphertext, token.encode()).decode()
+
+
+# ----------------------------------------------------------------- public: card frame
+@app.get("/vault/fields", response_class=HTMLResponse)
+def fields():
+    html = open(os.path.join(os.path.dirname(__file__), "fields.html")).read()
+    return html.replace("__ALLOWED__", json.dumps(ALLOWED_PARENTS))
+
+
+_rate: dict[str, list[float]] = {}
+
+
+@app.post("/vault/tokens")
+async def create_token(request: Request):
+    ip = request.client.host if request.client else "?"
+    now = time.time()
+    hits = [t for t in _rate.get(ip, []) if now - t < 60]
+    if len(hits) >= 30:
+        raise HTTPException(429, "too many attempts")
+    _rate[ip] = hits + [now]
+    body = await request.json()
+    pan = re.sub(r"\D", "", str(body.get("number", "")))
+    m = re.match(r"^(\d{1,2})\s*/\s*(\d{2})$", str(body.get("exp", "")).strip())
+    cvc = re.sub(r"\D", "", str(body.get("cvc", "")))
+    if not luhn(pan) or pan not in TEST_CARDS:
+        raise HTTPException(422, "Only the published test cards are accepted.")
+    if not m or not (1 <= int(m.group(1)) <= 12) or len(cvc) not in (3, 4):
+        raise HTTPException(422, "Check the expiry date and security code.")
+    country, brand = TEST_CARDS[pan]
+    token = "tok_" + secrets.token_urlsafe(18)
+    with SessionLocal() as db:
+        db.add(CardToken(token=token, last4=pan[-4:], brand=brand, exp_month=int(m.group(1)), exp_year=2000 + int(m.group(2)),
+                         country=country, fingerprint=hmac_hex(FINGERPRINT_SECRET, pan.encode())))
+        db.flush()
+        encrypt_card(db, pan, token)
+        db.commit()
+    _cvc[token] = (cvc, now + 60)
+    return {"token": token, "last4": pan[-4:], "brand": brand, "exp": f"{m.group(1).zfill(2)}/{m.group(2)}"}
+
+
+# ----------------------------------------------------------------- internal (HMAC-signed calls from spg-api)
+async def internal(request: Request) -> dict:
+    raw = await request.body()
+    if not verify_internal(keyring, request.headers, raw):
+        raise HTTPException(401, "bad internal signature")
+    return json.loads(raw or b"{}")
+
+
+@app.post("/internal/card_info")
+async def card_info(request: Request):
+    data = await internal(request)
+    with SessionLocal() as db:
+        c = db.get(CardToken, data["token"])
+        if not c:
+            raise HTTPException(404, "unknown token")
+        return {"last4": c.last4, "brand": c.brand, "fingerprint": c.fingerprint, "country": c.country,
+                "exp": f"{c.exp_month:02d}/{str(c.exp_year)[2:]}"}
+
+
+async def acquirer_key() -> str:
+    if "pem" not in _acq_pub:
+        async with httpx.AsyncClient(timeout=5) as c:
+            _acq_pub["pem"] = (await c.get(f"{ACQUIRER_URL}/.well-known/acquirer-key")).json()["public_key"]
+    return _acq_pub["pem"]
+
+
+async def call_acquirer(path: str, payload: dict):
+    body = json.dumps(payload).encode()
+    async with httpx.AsyncClient(timeout=ACQUIRER_TIMEOUT) as c:
+        r = await c.post(f"{ACQUIRER_URL}{path}", content=body, headers=internal_headers(keyring, body))
+    r.raise_for_status()
+    data = r.json()
+    if not ec_verify(await acquirer_key(), data["result"], data["signature"]):
+        raise HTTPException(502, "acquirer signature check failed")
+    res = data["result"]
+    if res.get("nonce") != payload["nonce"] or res.get("payment_ref") != payload["payment_ref"]:
+        raise HTTPException(502, "acquirer reply does not match the request")
+    return res
+
+
+@app.post("/internal/authorise")
+async def authorise(request: Request):
+    d = await internal(request)
+    with SessionLocal() as db:
+        pan = decrypt_card(db, d["token"])
+        c = db.get(CardToken, d["token"])
+        exp = f"{c.exp_month:02d}/{str(c.exp_year)[2:]}"
+    cvc = _cvc.pop(d["token"], ("000", 0))[0]
+    payload = {"pan": pan, "exp": exp, "cvc": cvc, "amount_cents": d["amount_cents"], "currency": d["currency"],
+               "payment_ref": d["payment_ref"], "nonce": d["nonce"]}
+    del pan
+    try:
+        res = await call_acquirer("/authorise", payload)
+    except (httpx.TimeoutException, httpx.TransportError):
+        return {"status": "UNKNOWN", "reason": "no reply from the acquirer"}
+    finally:
+        payload.clear()
+    return {"status": res["status"], "auth_code": res.get("auth_code"), "reason": res.get("message")}
+
+
+@app.post("/internal/status")
+async def status(request: Request):
+    d = await internal(request)
+    try:
+        res = await call_acquirer("/status", {"payment_ref": d["payment_ref"], "nonce": d["nonce"]})
+    except (httpx.TimeoutException, httpx.TransportError):
+        return {"status": "UNKNOWN"}
+    return {"status": res["status"], "auth_code": res.get("auth_code")}
+
+
+@app.post("/internal/refund")
+async def refund(request: Request):
+    d = await internal(request)
+    res = await call_acquirer("/refund", {"payment_ref": d["payment_ref"], "amount_cents": d["amount_cents"], "nonce": d["nonce"]})
+    return {"status": res["status"]}
+
+
+@app.get("/internal/keys")
+async def list_keys(request: Request):
+    await internal(request)
+    with SessionLocal() as db:
+        return [{"purpose": "MASTER", "version": k.version, "status": k.status, "created_at": k.created_at.isoformat(),
+                 "revoked_at": k.revoked_at.isoformat() if k.revoked_at else None}
+                for k in db.scalars(select(MasterKeyVersion).order_by(MasterKeyVersion.created_at))]
+
+
+def do_rotate(db: Session) -> str:
+    """New master key; every data key is re-wrapped under it so old versions can be revoked safely."""
+    old = {k.version: unseal(SEALING_SECRET, k.sealed_key) for k in db.scalars(select(MasterKeyVersion).where(MasterKeyVersion.status != "REVOKED"))}
+    for k in db.scalars(select(MasterKeyVersion).where(MasterKeyVersion.status == "ACTIVE")):
+        k.status = "RETIRED"
+    n = len(db.scalars(select(MasterKeyVersion)).all()) + 1
+    version, new_key = f"kek-v{n}", secrets.token_bytes(32)
+    db.add(MasterKeyVersion(version=version, status="ACTIVE", sealed_key=seal(SEALING_SECRET, new_key)))
+    db.flush()
+    for dk in db.scalars(select(DataKey)):
+        if dk.kek_version in old:
+            dk.wrapped_dek = aes_key_wrap(new_key, aes_key_unwrap(old[dk.kek_version], dk.wrapped_dek))
+            dk.kek_version = version
+    db.commit()
+    return version
+
+
+@app.post("/internal/keys/rotate")
+async def rotate(request: Request):
+    await internal(request)
+    with SessionLocal() as db:
+        return {"version": do_rotate(db)}
+
+
+@app.post("/internal/keys/{version}/revoke")
+async def revoke(version: str, request: Request):
+    await internal(request)
+    with SessionLocal() as db:
+        k = db.get(MasterKeyVersion, version)
+        if not k:
+            raise HTTPException(404, "unknown version")
+        if k.status == "ACTIVE":
+            do_rotate(db)  # data keys move to the new version first
+        k = db.get(MasterKeyVersion, version)
+        k.status, k.revoked_at = "REVOKED", datetime.now(timezone.utc)
+        db.commit()
+    return {"revoked": version}
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "service": "spg-vault"}

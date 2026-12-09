@@ -1,0 +1,33 @@
+"""Settings read from environment variables (see infra/.env.example)."""
+import os
+
+
+def env(name, default=""):
+    return os.getenv(name, default)
+
+
+DATABASE_URL = env("DATABASE_URL", "sqlite:///./data/spg.db")
+SEALING_SECRET = env("SEALING_SECRET", "dev-sealing-secret-change-me")
+SECRETS_DIR = env("SECRETS_DIR", "./data/secrets")
+REDIS_URL = env("REDIS_URL")                      # empty: counters kept in memory (single process only)
+VAULT_URL = env("VAULT_INTERNAL_URL", "http://127.0.0.1:8001")
+ACQUIRER_URL = env("ACQUIRER_INTERNAL_URL", "http://127.0.0.1:8002")
+PUBLIC_URL = env("PUBLIC_URL", "http://localhost:8000")          # where shoppers reach the checkout
+VAULT_PUBLIC_URL = env("VAULT_PUBLIC_URL", "http://localhost:8001")  # origin of the card-field iframe
+BANK_PUBLIC_URL = env("BANK_PUBLIC_URL", "http://localhost:8002")    # origin of the simulated bank page
+SECURE_COOKIES = env("SECURE_COOKIES", "0") == "1"
+SMTP_HOST = env("SMTP_HOST")
+SMTP_PORT = int(env("SMTP_PORT", "1025"))
+MAIL_FROM = env("MAIL_FROM", "no-reply@spg.example")
+DEV_INBOX = env("DEV_INBOX", "1") == "1"        # /dev/inbox page that lists outgoing emails
+TRUST_COUNTRY_HEADER = env("TRUST_COUNTRY_HEADER", "0") == "1"  # lets tests simulate a shopper's country
+TRUST_PROXY = env("TRUST_PROXY", "0") == "1"      # believe X-Forwarded-For (only behind nginx, which sets it)
+SEED_DEMO = env("SEED_DEMO", "1") == "1"
+DEMO_KEY_SECRET = env("DEMO_KEY_SECRET", "sk_test_demo_secret_do_not_use_in_production")
+
+SESSION_HOURS = int(env("SESSION_HOURS", "8"))
+STEPUP_SECONDS = int(env("STEPUP_SECONDS", "300"))
+QR_SECONDS = int(env("QR_SECONDS", "300"))
+RECONCILE_AFTER = int(env("RECONCILE_AFTER", "20"))
+WEBHOOK_DELAY_SCALE = float(env("WEBHOOK_DELAY_SCALE", "1"))    # 1 = delays of 1 min, 5 min, 30 min, 2 h, 6 h
+WEBHOOK_DELAYS = [60, 300, 1800, 7200, 21600]

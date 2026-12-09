@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Simulated Bank</title>
+<style>
+body{margin:0;font:15px system-ui,sans-serif;background:#f3f4f6;color:#1f2937}
+header{background:#1e293b;color:#fff;padding:14px 22px;font-weight:600;display:flex;gap:14px;align-items:center}
+header b{background:#fff;color:#1e293b;border-radius:4px;padding:2px 8px}
+main{max-width:520px;margin:28px auto;padding:0 14px}
+.card{background:#fff;border:1px solid #d1d5db;border-radius:8px;padding:22px}
+h2{margin:0 0 4px}.small{color:#6b7280;font-size:13px}
+table{width:100%;border-collapse:collapse;margin:14px 0}th{text-align:left;width:130px;color:#4b5563;font-weight:500}
+td,th{padding:8px 0;border-bottom:1px solid #e5e7eb}
+.pill{display:inline-block;background:#dcfce7;color:#166534;border-radius:10px;padding:1px 9px;font-size:12px;margin-right:4px}
+button{width:100%;font-size:16px;padding:11px;border:0;border-radius:6px;cursor:pointer;background:#111827;color:#fff;margin-top:6px}
+button.alt{background:#fff;color:#111827;border:1px solid #9ca3af}
+#msg{margin-top:12px;font-size:14px}.err{color:#9b1c1c}.ok{color:#166534}
+</style></head><body>
+<header><b>BANK</b> Simulated Bank &middot; scan to pay</header>
+<main><div class="card" id="c"></div></main>
+<script>
+const token = "__TOKEN__", info = __INFO__;
+const c = document.getElementById('c');
+const money = v => 'S$' + (v/100).toLocaleString('en-SG',{minimumFractionDigits:2});
+if (info.error || info.state !== 'OPEN') {
+  c.innerHTML = '<h2>Cannot pay</h2><p class="err">' + (info.error || ('This QR code is ' + info.state.toLowerCase() + '.')) + '</p>';
+} else {
+  const left = Math.max(0, info.expires_in);
+  c.innerHTML = `<h2>Pay with QR</h2><div class="small">This simulated bank page stands in for a banking app. No real money moves.</div>
+  <table><tr><th>Pay to</th><td>${info.merchant}</td></tr><tr><th>Amount</th><td><b>${money(info.amount_cents)}</b></td></tr>
+  <tr><th>Reference</th><td>${info.payment_ref}</td></tr><tr><th>Expires in</th><td id="t"></td></tr>
+  <tr><th>Checks</th><td><span class="pill">&#10003; link valid</span><span class="pill">&#10003; not expired</span></td></tr></table>
+  <button id="a">Approve payment</button><button id="d" class="alt">Decline</button><div id="msg"></div>`;
+  let s = left; const t = document.getElementById('t');
+  const tick = () => { t.textContent = Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); if (s>0) s--; }; tick(); setInterval(tick, 1000);
+  async function decide(approve) {
+    document.getElementById('a').disabled = document.getElementById('d').disabled = true;
+    const r = await fetch('/bank/qr/' + token + '/decide', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({approve})});
+    const m = document.getElementById('msg');
+    if (r.ok) { m.className='ok'; m.textContent = approve ? 'Payment sent. The bank has sent SPG a signed confirmation.' : 'Payment declined.'; }
+    else { m.className='err'; m.textContent = (await r.json()).detail || 'Something went wrong.'; }
+  }
+  document.getElementById('a').onclick = () => decide(true);
+  document.getElementById('d').onclick = () => decide(false);
+}
+</script></body></html>
