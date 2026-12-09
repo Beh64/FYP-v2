@@ -56,26 +56,20 @@ These were not in the earlier decisions. They bring the TD in line with the URS.
 4. **New Section 5.5** lists the five differences from the PRD (PAY-07, INT-04/05, FRD-01, FRD-05, FRD-06) with reasons, so they can be confirmed with the supervisor.
 5. **New QR_TOKEN and KEY_VERSION entities**, and a rebuilt vault ER diagram (the old one had stray "direction" and "LR" boxes).
 
-## 4. Figures
+## 4. Structure of the final document
 
-Every figure in v2 was generated from scratch from the agreed decisions (47 images, none identical to an image in v1.1). Mermaid draws the sequence, activity, state, ER and class diagrams. Graphviz draws the physical architecture, data flow, component and CI/CD diagrams. The wireframes and the layered architecture are HTML pages rendered to images.
+The TD follows the sample design document and the required Preliminary Technical Documentation headings: Project Background, Business Model, Functional Hierarchy Diagram, User Categories, Requirement Specifications, Design Specifications, Major Functionalities, Wireframes and Development Tools. About 3,300 words of text and tables remain (down from about 11,000). The rest is 44 figures: business model canvas, functional hierarchy, architecture, component, data flow, state machine, 5 activity diagrams, 8 BCE sequence diagrams (14 pages), 3 BCE class diagrams, 3 ER diagrams, key management, fraud pipeline, screen flow, 14 wireframes and the CI/CD pipeline.
 
-Changes to numbering and layout caused by the redraw:
-
-- Figure 6 is now two figures: **6a** (card payment) and **6b** (QR payment). The combined diagram was too long to read.
-- The Figure 12 authorise steps cited by Figures 13 and 15 are now "steps 11 to 23" (authorise through receipt).
-- Section 6.10 (database design) is in the landscape section so the ER diagrams stay legible.
-- Every figure was read back with OCR and searched for removed terms. The only hits are intended: the BLOCKED state, "passkey (optional)" and session device labels.
+Removed as redundant: the use-case lists, the long class table, the entity description table, the cryptographic, key inventory, trust and compliance tables, the repository structure and the environments table. Their content is carried by the diagrams and the security table in Section 6.11.
 
 ## 5. Checks run on the final file
 
-- **Rendered check:** a temporary GitHub Actions job converted the .docx to PDF with LibreOffice (76 pages). Every page was reviewed. Blank pages, orphaned captions and headings left alone at a page bottom were fixed. The contents page numbers were filled from that render and match it exactly.
-- **Structure:** valid XML in every part, 10 sections (portrait and landscape), 47 images (none from v1.1), no figure larger than its page margins, all bookmarks and contents links resolve, all section and figure references resolve.
-- **Figures:** every figure was read with OCR and searched for removed terms (PayNow, mutual TLS, integrity MAC, checksum, blocklist, prototype, 127.0.0.1). The only hits are intended (client devices, session device column, "passkey (optional)").
-- **BCE format:** every sequence diagram (Figures 10 to 17) was checked call by call against the rules in Section 6.9: actors talk only to boundaries, boundaries talk only to controllers or back to their actor, controllers call controllers, entities and gateways, and entities never call anything. Four calls broke the rules and were fixed (boundary-to-boundary hand-offs in Figures 11, 12, 13 and 17). The class diagrams (Figures 22 to 24) were checked the same way: all 40 class boxes carry a stereotype, and KeyManager is now a control class. Table 6.9a maps each sequence diagram to its boundary, control and entity classes. Every lifeline header in Figures 10 to 17 now shows its stereotype (boundary, control, entity or actor) and is colour-coded like the class diagrams (blue, green, yellow).
-- **Text:** the PDF text has no prototype references, no replacement characters and no leftover placeholders.
+- **Rendered check:** a temporary GitHub Actions job converted the .docx to PDF with LibreOffice (59 pages). Every page was reviewed, and the contents page numbers match the render.
+- **Structure:** valid XML in every part, 10 sections (portrait and landscape), 50 images (none from v1.1), no figure larger than its page margins, all figure and section references resolve.
+- **BCE format:** every call in the sequence diagrams follows the BCE rules, every lifeline shows its stereotype and colour, and all class boxes carry a stereotype (see Section 3 of this log for the four calls that were fixed).
+- **Figures:** each was read with OCR and searched for removed terms. The only hits are intended.
 
 ## 6. Open items
-1. Confirm the five PRD differences in Section 5.5 with the supervisor, in particular QR payment in Minimum (PRD PAY-07 is Stretch).
-2. LibreOffice, not Word, produced the check render. Word may break pages slightly differently. Open the file in Word and accept the prompt to update fields so the contents page numbers refresh.
-3. The densest diagrams (class diagrams, Figure 6a) are about 4 to 5 pt on the page. They are readable when zoomed on screen.
+1. Confirm the five PRD differences in Section 5.4 of the TD with the supervisor, in particular QR payment in Minimum (PRD PAY-07 is Stretch).
+2. LibreOffice, not Word, produced the check render. Word may break pages slightly differently. Open the file in Word and accept the prompt to update fields.
+3. The densest diagrams (class diagrams, Figure 8) are about 4 to 5 pt on the page. They are readable when zoomed on screen.
