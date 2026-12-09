@@ -56,16 +56,16 @@ These were not in the earlier decisions. They bring the TD in line with the URS.
 4. **New Section 5.5** lists the five differences from the PRD (PAY-07, INT-04/05, FRD-01, FRD-05, FRD-06) with reasons, so they can be confirmed with the supervisor.
 5. **New QR_TOKEN and KEY_VERSION entities**, and a rebuilt vault ER diagram (the old one had stray "direction" and "LR" boxes).
 
-## 4. What is reused from v1.1
+## 4. Figures
 
-Figures 3, 7, 11, 12 (page 1), 13 (page 1), 14, 15, 16, 18, 35, 37, 38, 39 and 40 are the original images. Every one was read with OCR and checked against the decisions for stale terms (passkey, PayNow, mutual TLS, integrity MAC, checksum, blocklist, device, prototype). Four others had conflicts and were redrawn:
+Every figure in v2 was generated from scratch from the agreed decisions (47 images, none identical to an image in v1.1). Mermaid draws the sequence, activity, state, ER and class diagrams. Graphviz draws the physical architecture, data flow, component and CI/CD diagrams. The wireframes and the layered architecture are HTML pages rendered to images.
 
-- **Figure 8** (analyst activity): removed "device" from related-payment checks and "optional blocklist entry".
-- **Figure 9** (admin activity): key task now says rotate or revoke one of the three managed keys.
-- **Figure 10** (create session sequence) and **Figure 12 page 2**: removed the integrity MAC steps. Figure 12 page 2 also no longer returns the fraud check to the outcome page.
-- **Figure 36** (merchant dashboard): the example risk reasons no longer mention "new device".
+Changes to numbering and layout caused by the redraw:
 
-Figure 35 (customer portal) shows "1 passkey" in the security status. The text describes it as optional.
+- Figure 6 is now two figures: **6a** (card payment) and **6b** (QR payment). The combined diagram was too long to read.
+- The Figure 12 authorise steps cited by Figures 13 and 15 are now "steps 11 to 23" (authorise through receipt).
+- Section 6.10 (database design) is in the landscape section so the ER diagrams stay legible.
+- Every figure was read back with OCR and searched for removed terms. The only hits are intended: the BLOCKED state, "passkey (optional)" and session device labels.
 
 ## 5. Open items
 1. Confirm the five PRD differences in Section 5.5 with the supervisor, in particular QR payment in Minimum (PRD PAY-07 is Stretch).
