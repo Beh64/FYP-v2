@@ -73,3 +73,21 @@ Removed as redundant: the use-case lists, the long class table, the entity descr
 1. Confirm the five PRD differences in Section 5.4 of the TD with the supervisor, in particular QR payment in Minimum (PRD PAY-07 is Stretch).
 2. LibreOffice, not Word, produced the check render. Word may break pages slightly differently. Open the file in Word and accept the prompt to update fields.
 3. The densest diagrams (class diagrams, Figure 8) are about 4 to 5 pt on the page. They are readable when zoomed on screen.
+
+## Prototype and alignment (December 2026)
+
+A working prototype lives in `spg/` (see `spg/README.md`). Decisions made while building it, and the matching TD edits:
+
+| Decision | Reason | TD change |
+|---|---|---|
+| Sessions are rows in spg_db; Redis only holds velocity counters and rate limits (in-memory fallback without Redis) | Matches the ER diagram; keeps Redis optional | Physical and application architecture figures, 6.1, tools table |
+| Background jobs are database rows polled by spg-worker (emails, webhook retries, UNKNOWN reconciliation) | No extra queue library to explain | Same figures; RQ and Alembic removed |
+| Plain CSS instead of Tailwind; Python 3.11 | Fewer build steps; version actually run | 6.1, tools table, application architecture figure |
+| API is `POST /v1/payments`, `GET /v1/payments[/id]`, `POST /v1/payments/{id}/refund`; key id plus SHA-256(secret) as HMAC key | Secret never stored on the server | 6.13, key screen, create-payment sequence diagram |
+| Payment states PENDING_STEPUP and PENDING_QR (was REQUIRES_ACTION); QR payments wait in PENDING_QR | QR is a separate waiting state with its own expiry | State machine figure |
+| Customer and merchant sidebars trimmed to what exists; webhooks get their own screen; admin screens are separate pages | One screen per job | Wireframes 8.2 to 8.4 (new Figure 42), screen flow |
+| Passkeys not built; no live/sandbox toggle in the header | Optional extension | Sign-in and dashboard wireframes |
+| Scoring failure holds the payment | Never wave a payment through unchecked | Implemented (as designed in 6.11) |
+| demo-store is a ninth container in compose | It stands in for the merchant | Physical architecture figure |
+
+Not tested: Docker Compose, Nginx config, Postgres (all runs used SQLite and the local run script).

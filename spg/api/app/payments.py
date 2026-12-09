@@ -126,7 +126,12 @@ def submit(db: Session, p: Payment, *, method: str, email: str, user: User | Non
         p.save_card = bool(save_card and user and not saved_card)
     p.method, p.email, p.ip, p.ip_country = method, email.strip().lower(), ip, ip_country
     p.user_id = user.id if user and user.role == "CUSTOMER" else None
-    ra = fraud.assess(db, p)
+    try:
+        ra = fraud.assess(db, p)
+    except Exception:  # if scoring itself fails, the payment is held for a person to look at, never waved through
+        hold(db, p, "fraud scoring failed")
+        db.commit()
+        return p
     audit.record(db, "system", "risk.assessed", p.id, {"score": ra.score, "band": ra.band})
     if ra.band == "BLOCK":
         transition(db, p, "BLOCKED", "fraud-engine", f"score {ra.score}")
