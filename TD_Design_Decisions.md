@@ -67,7 +67,14 @@ Changes to numbering and layout caused by the redraw:
 - Section 6.10 (database design) is in the landscape section so the ER diagrams stay legible.
 - Every figure was read back with OCR and searched for removed terms. The only hits are intended: the BLOCKED state, "passkey (optional)" and session device labels.
 
-## 5. Open items
+## 5. Checks run on the final file
+
+- **Rendered check:** a temporary GitHub Actions job converted the .docx to PDF with LibreOffice (75 pages). Every page was reviewed. Blank pages, orphaned captions and headings left alone at a page bottom were fixed. The contents page numbers were filled from that render and match it exactly.
+- **Structure:** valid XML in every part, 10 sections (portrait and landscape), 47 images (none from v1.1), no figure larger than its page margins, all bookmarks and contents links resolve, all section and figure references resolve.
+- **Figures:** every figure was read with OCR and searched for removed terms (PayNow, mutual TLS, integrity MAC, checksum, blocklist, prototype, 127.0.0.1). The only hits are intended (client devices, session device column, "passkey (optional)").
+- **Text:** the PDF text has no prototype references, no replacement characters and no leftover placeholders.
+
+## 6. Open items
 1. Confirm the five PRD differences in Section 5.5 with the supervisor, in particular QR payment in Minimum (PRD PAY-07 is Stretch).
-2. Open the .docx in Word and update fields (right-click the contents, Update Field). Page numbers in the contents are blank until then.
-3. Check layout in Word. The file was assembled with a script, and no Word or PDF renderer was available to check pagination. Figure sizes were checked against the page margins (none oversize).
+2. LibreOffice, not Word, produced the check render. Word may break pages slightly differently. Open the file in Word and accept the prompt to update fields so the contents page numbers refresh.
+3. The densest diagrams (class diagrams, Figure 6a) are about 4 to 5 pt on the page. They are readable when zoomed on screen.
