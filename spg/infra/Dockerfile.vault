@@ -1,0 +1,9 @@
+FROM python:3.11-slim
+WORKDIR /srv/vault
+COPY infra/requirements-vault.txt /tmp/req.txt
+RUN pip install --no-cache-dir -r /tmp/req.txt && useradd -m spg
+COPY common/spgcommon /srv/common/spgcommon
+COPY vault/app /srv/vault/app
+ENV PYTHONPATH=/srv/common PYTHONUNBUFFERED=1
+USER spg
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]

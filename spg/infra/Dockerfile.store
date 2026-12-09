@@ -1,0 +1,8 @@
+FROM python:3.11-slim
+WORKDIR /srv/store
+COPY infra/requirements-store.txt /tmp/req.txt
+RUN pip install --no-cache-dir -r /tmp/req.txt && useradd -m spg && mkdir -p /srv/store/data && chown spg /srv/store/data
+COPY demo_store/app /srv/store/app
+ENV PYTHONUNBUFFERED=1
+USER spg
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"]

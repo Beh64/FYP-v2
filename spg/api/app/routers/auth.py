@@ -165,6 +165,11 @@ def enrol_confirm(body: Code, request: Request, response: Response, db: Session 
     return {"user": user_dict(user, db), "recovery_codes": codes}
 
 
+@router.get("/security")
+def security_status(db: Session = Depends(get_db), user: User = Depends(Auth())):
+    return {"totp": bool(security.totp_for(user.id, db)), "recovery_left": security.recovery_left(db, user.id), "passkey": "optional, not set up"}
+
+
 @router.post("/recovery-codes")
 def regenerate_codes(body: Code, db: Session = Depends(get_db), user: User = Depends(Auth())):
     if not security.check_mfa(db, user, body.code):

@@ -31,7 +31,10 @@ def spg(method: str, path: str, body: dict | None = None, idem: str | None = Non
     headers = {"SPG-Key": KEY_ID, "SPG-Timestamp": ts, "SPG-Signature": sig, "Content-Type": "application/json"}
     if idem:
         headers["Idempotency-Key"] = idem
-    r = httpx.request(method, SPG_API + path, content=raw, headers=headers, timeout=20)
+    try:
+        r = httpx.request(method, SPG_API + path, content=raw, headers=headers, timeout=20)
+    except httpx.HTTPError:
+        raise HTTPException(503, "SPG is not reachable right now. Try again in a moment.")
     if r.status_code >= 400:
         raise HTTPException(r.status_code, r.text)
     return r.json()

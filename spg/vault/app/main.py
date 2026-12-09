@@ -142,7 +142,8 @@ def decrypt_card(db: Session, token: str) -> str:
 @app.get("/vault/fields", response_class=HTMLResponse)
 def fields():
     html = open(os.path.join(os.path.dirname(__file__), "fields.html")).read()
-    return html.replace("__ALLOWED__", json.dumps(ALLOWED_PARENTS))
+    return HTMLResponse(html.replace("__ALLOWED__", json.dumps(ALLOWED_PARENTS)),
+                        headers={"Content-Security-Policy": "frame-ancestors " + " ".join(ALLOWED_PARENTS), "X-Content-Type-Options": "nosniff"})
 
 
 _rate: dict[str, list[float]] = {}

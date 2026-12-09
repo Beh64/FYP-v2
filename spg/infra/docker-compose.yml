@@ -1,0 +1,97 @@
+# Not tested inside the sandbox where this was written (no container runtime was available). See ../README.md.
+name: spg
+x-secrets: &secrets
+  SEALING_SECRET: ${SEALING_SECRET:-dev-sealing-secret-change-me}
+  SECRETS_DIR: /run/spg-secrets
+x-api-env: &api-env
+  <<: *secrets
+  DATABASE_URL: postgresql+psycopg://spg_app:${SPG_DB_PASSWORD:-spg_app_pw_change_me}@postgres:5432/spg_db
+  REDIS_URL: redis://redis:6379/0
+  VAULT_INTERNAL_URL: http://spg-vault:8001
+  ACQUIRER_INTERNAL_URL: http://acquirer-sim:8002
+  PUBLIC_URL: http://localhost:8080
+  VAULT_PUBLIC_URL: http://localhost:8001
+  BANK_PUBLIC_URL: http://localhost:8002
+  SMTP_HOST: mailpit
+  TRUST_PROXY: "1"
+  ALLOW_PRIVATE_WEBHOOKS: "1"     # the demo store lives on the private Docker network; set 0 in production
+  DEMO_KEY_SECRET: ${DEMO_KEY_SECRET:-sk_test_demo_secret_do_not_use_in_production}
+  DEMO_WEBHOOK_SECRET: ${DEMO_WEBHOOK_SECRET:-whsec_demo_store_secret_do_not_use_in_production}
+  DEMO_WEBHOOK_URL: http://demo-store:8003/spg/webhook
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["8080:8080", "8001:8001", "8002:8002"]
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on: [spg-api, spg-vault, acquirer-sim]
+    networks: [edge, internal]
+
+  spg-api:
+    build: { context: .., dockerfile: infra/Dockerfile.api }
+    environment: *api-env
+    volumes: ["secrets:/run/spg-secrets"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    networks: [internal]
+
+  spg-worker:
+    build: { context: .., dockerfile: infra/Dockerfile.api }
+    command: ["python", "-m", "app.worker"]
+    environment: *api-env
+    volumes: ["secrets:/run/spg-secrets"]
+    depends_on: [spg-api]
+    networks: [internal]
+
+  spg-vault:
+    build: { context: .., dockerfile: infra/Dockerfile.vault }
+    environment:
+      <<: *secrets
+      VAULT_DATABASE_URL: postgresql+psycopg://vault_app:${VAULT_DB_PASSWORD:-vault_app_pw_change_me}@postgres:5432/vault_db
+      ACQUIRER_URL: http://acquirer-sim:8002
+      ALLOWED_PARENT_ORIGINS: http://localhost:8080
+      FINGERPRINT_SECRET: ${FINGERPRINT_SECRET:-dev-fingerprint-secret}
+    volumes: ["secrets:/run/spg-secrets"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [internal]
+
+  acquirer-sim:
+    build: { context: .., dockerfile: infra/Dockerfile.acquirer }
+    environment:
+      <<: *secrets
+      API_INTERNAL_URL: http://spg-api:8000
+    volumes: ["secrets:/run/spg-secrets"]
+    networks: [internal]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_admin_pw_change_me}
+    volumes: ["pgdata:/var/lib/postgresql/data", "./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 3s, retries: 20 }
+    networks: [internal]
+
+  redis:
+    image: redis:7-alpine
+    networks: [internal]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["8025:8025"]      # web inbox for step-up codes and receipts
+    networks: [internal]
+
+  demo-store:                  # the pretend merchant; not part of SPG
+    build: { context: .., dockerfile: infra/Dockerfile.store }
+    environment:
+      SPG_API_URL: http://spg-api:8000
+      SPG_KEY_ID: pk_test_demostore
+      SPG_SECRET: ${DEMO_KEY_SECRET:-sk_test_demo_secret_do_not_use_in_production}
+      SPG_WEBHOOK_SECRET: ${DEMO_WEBHOOK_SECRET:-whsec_demo_store_secret_do_not_use_in_production}
+      STORE_PUBLIC_URL: http://localhost:8003
+    ports: ["8003:8003"]
+    networks: [internal]
+
+networks: { edge: {}, internal: {} }
+volumes: { pgdata: {}, secrets: {} }
