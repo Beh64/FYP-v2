@@ -38,3 +38,23 @@ textarea{min-height:86px;font-family:ui-monospace,Consolas,monospace;font-size:1
 .bar-ok{height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden}.bar-ok div{height:100%;background:#16a34a}
 .hdr .right button{background:transparent;border-color:#93c5fd;color:#fff}
 .content>.between{margin-bottom:12px}.between h2{margin:0}
+/* phones: one column, the side menu becomes a scrolling bar, tables scroll sideways */
+@media (max-width:760px){
+  body{font-size:14px}
+  .hdr{flex-wrap:wrap;height:auto;padding:8px 12px;gap:8px 14px}
+  .hdr nav{order:3;flex-basis:100%;overflow-x:auto;gap:14px}
+  .hdr .right{flex-wrap:wrap;gap:8px}
+  .shell{flex-direction:column;min-height:0}
+  .side{width:100%;display:flex;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:0}
+  .side a{white-space:nowrap;padding:10px 14px}
+  .content{padding:14px 12px}
+  .narrow,.checkout{margin:12px auto}
+  .row>.card{min-width:0;flex-basis:100%}
+  .kpi{min-width:44%}
+  table{display:block;overflow-x:auto;white-space:nowrap}
+  .codes{gap:5px}.codes input{width:40px;height:50px;font-size:22px}
+  .qrbox{gap:14px}.qrbox svg{width:100%;max-width:240px;height:auto}
+  input,select,textarea,button,.btn{min-height:42px}
+  .modal{width:94vw}
+  .big-amount{font-size:28px}
+}

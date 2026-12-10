@@ -9,9 +9,9 @@ import Merchant from './pages/Merchant'
 import { Analyst, Admin } from './pages/Backoffice'
 import Verify from './pages/Verify'
 import Account from './pages/Account'
-import { DevInbox, Home } from './pages/Misc'
+import { DevInbox, Home, VerifyEmail } from './pages/Misc'
 
-export type User = { id: string; email: string; name: string; role: string; merchant: { id: string; name: string; status: string } | null }
+export type User = { id: string; email: string; name: string; role: string; email_verified?: boolean; merchant: { id: string; name: string; status: string } | null }
 type AuthCtx = { user: User | null; loading: boolean; refresh: () => Promise<void>; setUser: (u: User | null) => void }
 const Ctx = createContext<AuthCtx>({ user: null, loading: true, refresh: async () => {}, setUser: () => {} })
 export const useAuth = () => useContext(Ctx)
@@ -72,6 +72,7 @@ export default function App() {
           <Route path="/merchant/*" element={<Guard roles={['MERCHANT']}><Merchant /></Guard>} />
           <Route path="/backoffice/review" element={<Guard roles={['ANALYST', 'ADMIN']}><Analyst /></Guard>} />
           <Route path="/admin/*" element={<Guard roles={['ADMIN']}><Admin /></Guard>} />
+          <Route path="/verify-email" element={<VerifyEmail />} />
           <Route path="/dev/inbox" element={<DevInbox />} />
           <Route path="*" element={<div className="narrow"><h2>Page not found</h2><Link to="/">Go home</Link></div>} />
         </Routes>

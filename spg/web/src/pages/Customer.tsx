@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link, Route, Routes, useNavigate } from 'react-router-dom'
 import { api, money, when } from '../api'
-import { Err, Pill, useLoad } from '../ui'
+import { Err, No, Ok, Pill, useLoad } from '../ui'
+import { useAuth } from '../App'
 import { Shell } from './Layout'
 import { Security, Sessions } from './Account'
 
@@ -31,8 +32,11 @@ function Payments() {
   const [msg, setMsg] = useState('')
   const nav = useNavigate()
   const send = async () => { const r = await api(`/api/customer/payments/${report.id}/report`, { body: { note } }); setMsg(`Thanks. We told the merchant${r.saved_cards_removed ? ' and removed the saved card used for it' : ''}.`); setReport(null); setNote('') ; reload() }
+  const { user } = useAuth()
+  const [sent, setSent] = useState(false)
   return (<>
     <h2>My payments</h2>
+    {user && user.email_verified === false && <div className="warn">Confirm your email address ({user.email}) to see payments you made as a guest with it. {sent ? 'We sent a new link.' : <button className="link" onClick={async () => { await api('/api/auth/verify-email/resend', { body: {} }); setSent(true) }}>Send the link again</button>}</div>}
     <div className="gap" style={{ marginBottom: 12 }}>
       <input style={{ flex: 1, minWidth: 220 }} placeholder="Search merchant or reference" value={q} onChange={e => setQ(e.target.value)} aria-label="Search" />
       <select style={{ width: 170 }} value={status} onChange={e => setStatus(e.target.value)} aria-label="Status filter"><option value="">All statuses</option>{['SUCCEEDED', 'HELD', 'FAILED', 'BLOCKED', 'REFUNDED', 'UNKNOWN'].map(s => <option key={s}>{s}</option>)}</select>
@@ -41,7 +45,7 @@ function Payments() {
     <div className="card"><table>
       <thead><tr><th>Date</th><th>Merchant</th><th>Amount</th><th>Card</th><th>Status</th><th>Receipt</th><th></th></tr></thead>
       <tbody>{data?.map(p => <tr key={p.id}><td>{when(p.date)}</td><td>{p.merchant}</td><td>{money(p.amount_cents)}</td><td>{p.card}</td><td><Pill s={p.status} /></td>
-        <td>{p.receipt ? <><a href={`/api/customer/receipts/${p.receipt}/pdf`}>PDF</a> · ✓ signed</> : '—'}</td>
+        <td>{p.receipt ? <><a href={`/api/customer/receipts/${p.receipt}/pdf`}>PDF</a> · <Ok /> signed</> : '—'}</td>
         <td><button className="link" onClick={() => setReport(p)}>Report</button></td></tr>)}
         {data?.length === 0 && <tr><td colSpan={7} className="small">No payments yet. Payments made with your email address show up here.</td></tr>}</tbody>
     </table></div>
@@ -49,7 +53,7 @@ function Payments() {
       <input placeholder="What looks wrong? (optional)" value={note} onChange={e => setNote(e.target.value)} /><div className="gap mt"><button className="danger" onClick={send}>Send report</button><button onClick={() => setReport(null)}>Cancel</button></div></div>}
     <div className="row">
       <div className="card"><h3>Security status</h3>
-        <p>{sec.data?.totp ? '✓ Authenticator app on' : '✗ No authenticator'} · {sec.data?.recovery_left ?? 0} recovery codes left<br /><span className="small">Passkey: {sec.data?.passkey}</span></p>
+        <p>{sec.data?.totp ? <><Ok /> Authenticator app on</> : <><No /> No authenticator</>} · {sec.data?.recovery_left ?? 0} recovery codes left<br /><span className="small">Passkey: {sec.data?.passkey}</span></p>
         <button onClick={() => nav('/customer/security')}>Manage security</button></div>
       <div className="card"><h3>Something wrong?</h3><p className="small">Report a payment you do not recognise with the Report link in the table.</p></div>
     </div>

@@ -1,6 +1,6 @@
 """acquirer-sim: the external Simulated Acquirer and Simulated Bank. No real money moves.
 Card scenarios are chosen by test card number. Every reply is signed with ECDSA P-256 and echoes the request nonce."""
-import asyncio, json, os, secrets, time
+import asyncio, json, os, re, secrets, time
 from datetime import datetime, timezone
 
 import httpx
@@ -120,15 +120,27 @@ async def qr_details(token: str):
     return r.status_code, (r.json() if r.status_code == 200 else {})
 
 
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,80}$")
+
+
+def js_json(value) -> str:
+    """JSON that is safe to place inside a <script> tag: < > & can never close the tag or start a comment."""
+    return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
 @app.get("/bank/qr/{token}", response_class=HTMLResponse)
 async def bank_page(token: str):
+    if not TOKEN_RE.match(token):
+        raise HTTPException(404, "This QR code is not valid.")
     code, info = await qr_details(token)
     html = open(os.path.join(os.path.dirname(__file__), "bank.html")).read()
-    return html.replace("__TOKEN__", token).replace("__INFO__", json.dumps(info if code == 200 else {"error": "This QR code is not valid."}))
+    return html.replace("__TOKEN__", token).replace("__INFO__", js_json(info if code == 200 else {"error": "This QR code is not valid."}))
 
 
 @app.post("/bank/qr/{token}/decide")
 async def bank_decide(token: str, request: Request):
+    if not TOKEN_RE.match(token):
+        raise HTTPException(404, "This QR code is not valid.")
     body = await request.json()
     code, info = await qr_details(token)
     if code != 200 or info.get("state") != "OPEN":

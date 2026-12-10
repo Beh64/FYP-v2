@@ -12,7 +12,7 @@ spg/
   web/           React + TypeScript + Vite single-page app (checkout, portals, consoles, receipt verifier)
   common/        spgcommon: HMAC signing, sealing, key ring, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
-  tests/         smoke_test.py: plays every actor against a running stack (118 checks)
+  tests/         smoke_test.py: plays every actor against a running stack (144 checks)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
@@ -26,7 +26,7 @@ pip install -r infra/requirements-api.txt -r infra/requirements-vault.txt   # on
 (cd web && npm install && npm run build)           # the API serves web/dist
 ./run_dev.sh start                                  # api :8000, vault :8001, bank :8002, demo store :8003, worker
 ./run_dev.sh status
-python tests/smoke_test.py                          # optional: 118 end-to-end checks (needs pyotp and httpx)
+python tests/smoke_test.py                          # optional: 144 end-to-end checks (needs pyotp and httpx)
 ./run_dev.sh stop
 ```
 
@@ -37,11 +37,15 @@ Step-up codes and receipts are emailed: read them at <http://localhost:8000/dev/
 
 ```bash
 cd spg/infra && cp .env.example .env     # change the secrets
-docker compose up --build
+docker compose up --build                # COMPOSE_PROFILES=app,vault in .env: everything on one machine
 ```
 
 App <http://localhost:8080>, card frame origin :8001, bank page :8002, demo store <http://localhost:8003>, Mailpit inbox <http://localhost:8025>.
-Compose adds Postgres (two databases, two users), Redis (velocity counters, rate limits) and Mailpit. **The compose files were written but not run in the sandbox where this was built** (no container runtime there), so expect to fix small things on the first run.
+Compose has two Postgres servers (spg_db for the app, vault_db for the vault), Redis (velocity counters, rate limits) and Mailpit.
+
+**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, set `VAULT_HOST` (VM 1) and `ACQUIRER_HOST` (VM 2) to the other machine's address, and copy the sealed key ring file `service_hmac.json` from VM 1 to VM 2. Database passwords in `.env` are applied only when a Postgres volume is first created; after changing them run `docker compose down -v`.
+
+**Compose, Nginx and the Dockerfiles were written but not run in the sandbox where this was built** (no container runtime there). The application itself was tested on SQLite and on a real PostgreSQL 16 server (including two database users), but not inside containers.
 
 ## Demo accounts
 
@@ -85,7 +89,7 @@ The shopper never sees scores or reasons. Merchants and analysts do.
 
 ## How the main pieces behave
 
-- **Merchant API.** `POST /v1/payments` with headers `SPG-Key` (key id), `SPG-Timestamp`, `SPG-Signature` = HMAC-SHA256(key, `timestamp.body`) where key = SHA-256(secret) as hex; 5-minute window; optional `Idempotency-Key`. SPG stores only the hash. See `demo_store/app/main.py` for a complete client.
+- **Merchant API.** `POST /v1/payments` with headers `SPG-Key` (key id), `SPG-Timestamp`, `SPG-Signature` = HMAC-SHA256(key, `timestamp.METHOD.path-with-query.body`) where key = SHA-256(secret) as hex; 5-minute window; an exact copy of a signed POST is refused; optional `Idempotency-Key`. SPG stores only the hash (note: the hash is the HMAC key, so protect spg_db). See `demo_store/app/main.py` for a complete client.
 - **Webhooks.** Header `SPG-Signature: t=<ts>,v1=<hmac>`. Retries after 1 min, 5 min, 30 min, 2 h and 6 h (`WEBHOOK_DELAY_SCALE` shortens them for demos).
 - **Card data.** Only spg-vault sees a card number. The browser sends it from an iframe on the vault origin; spg-api gets a token. Each card has its own data key, wrapped by a versioned master key (RFC 3394). The CVC lives in memory for 60 seconds.
 - **Internal calls** between services are HMAC-signed with a versioned key ring in a shared, sealed file. The acquirer's replies carry an ECDSA signature and echo the request nonce.
@@ -99,4 +103,4 @@ All settings are environment variables; see `api/app/config.py`, `infra/.env.exa
 
 ## Known limits
 
-Sandbox only. No real acquirer, no PCI audit, no passkeys, no machine-learning fraud model (rules only), single-region and single-instance design, IP country is fixed to SG unless `TRUST_COUNTRY_HEADER=1` and a proxy sets `X-Client-Country`. Docker Compose files are untested.
+Sandbox only. The Compose files, Nginx and TLS are untested here; unit tests, a CI pipeline and HTTPS certificates are planned, not built. No real acquirer, no PCI audit, no passkeys, no machine-learning fraud model (rules only), single-region and single-instance design, IP country is fixed to SG unless `TRUST_COUNTRY_HEADER=1` and a proxy sets `X-Client-Country`. Docker Compose files are untested.

@@ -91,3 +91,26 @@ A working prototype lives in `spg/` (see `spg/README.md`). Decisions made while 
 | demo-store is a ninth container in compose | It stands in for the merchant | Physical architecture figure |
 
 Not tested: Docker Compose, Nginx config, Postgres (all runs used SQLite and the local run script).
+
+## Partner review fixes (December 2026)
+
+| Finding | Fix | Where |
+|---|---|---|
+| Secrets folder owned by root in Compose | Dockerfiles create `/run/spg-secrets` owned by the service user | `infra/Dockerfile.*` |
+| DB passwords hard-coded in `init-db.sql` | `init-db.sh` reads `DB_NAME`, `DB_USER`, `DB_PASSWORD`; one Postgres server per VM | `infra/` |
+| Card expiry overwritten by CVC timeout | Separate variable names | `vault/app/main.py` |
+| 24 h card velocity never fired | Counting no longer deletes events; events kept 24 h | `api/app/kv.py` |
+| All QR payments shared one card counter | No card counters (and no "new card" points) when there is no card | `api/app/fraud.py` |
+| "$5" refunded the full amount | UI rejects non-numbers; API treats only a missing amount as "all", refuses 0, negative and text | `payments.py`, `Merchant.tsx` |
+| Approved held QR payment expired | A QR code lives 5 min, a QR payment waits 30 min; approval emails a link; "Get a new QR code" button | `payments.py`, `Checkout.tsx` |
+| MFA lockout bypass | Locked accounts cannot continue at the code step; failures are not reset by a new password login | `routers/auth.py` |
+| XSS on bank page and demo store | Values escaped, token validated, JSON encoded for `<script>`, markup refused in names | `acquirer_sim/`, `demo_store/` |
+| Registering with someone's email showed their payments | Guest payments only appear after the email is confirmed | `routers/customer.py`, `routers/auth.py` |
+| Merchant signature replayable, no URL binding | Signature covers method, path and query; exact copies of signed POSTs refused for the window | `routers/merchant_api.py` |
+| TD labels differed from code | Sequence and class diagrams use code names; ER diagrams generated from the models; code map table | TD 6.8 to 6.10 |
+| Fig 7 vs 9 vs 20 on QR rules | One rule set: 0-39 shows QR, 40-59 step-up first, 60-84 held, 85+ blocked; code 5 min, payment 30 min | state, activity and sequence figures |
+| Blank boxes, cropped Fig 40 | Glyphs replaced by drawn shapes; dashboard redrawn on the portal layout | wireframes, Fig 4 |
+| CI, unit tests, HTTPS | Marked as planned in 5.2, 5.3, 5.5, 9.1 and Fig 45 | TD |
+| `ps_` ids, 1 machine + 2 VMs, mobile screen | `pay_` ids; one host with an app VM and a vault VM (Compose profiles); mobile wireframe and responsive CSS | TD 6.1, 6.2, 8.5, `infra/`, `web/` |
+
+Assumption to confirm: "1 machine + 2 VMs" was read as one host running a VM for the app and a VM for the vault.

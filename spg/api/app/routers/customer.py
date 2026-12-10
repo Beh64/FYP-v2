@@ -14,7 +14,13 @@ C = Auth("CUSTOMER")
 
 
 def mine(user: User):
-    return or_(Payment.user_id == user.id, Payment.email == user.email)
+    """Payments made while signed in. Guest payments made with the same email only count once the email is verified,
+    otherwise anyone could register with someone else's address and read their payments."""
+    return or_(Payment.user_id == user.id, Payment.email == user.email) if user.email_verified else (Payment.user_id == user.id)
+
+
+def owns(user: User, p: Payment) -> bool:
+    return p.user_id == user.id or (user.email_verified and p.email == user.email)
 
 
 @router.get("/payments")
@@ -34,7 +40,7 @@ def my_payments(q: str = "", status: str = "", db: Session = Depends(get_db), us
 def receipt(number: str, db: Session = Depends(get_db), user: User = Depends(C)):
     r = db.get(Receipt, number)
     p = db.get(Payment, r.payment_id) if r else None
-    if not r or not (p.user_id == user.id or p.email == user.email):
+    if not r or not owns(user, p):
         raise HTTPException(404, "Receipt not found.")
     return {"number": r.number, "body": r.body, "signature": r.signature, "key_id": r.key_id}
 
@@ -73,7 +79,7 @@ class Report(BaseModel):
 @router.post("/payments/{pid}/report")
 def report(pid: str, body: Report, db: Session = Depends(get_db), user: User = Depends(C)):
     p = db.get(Payment, pid)
-    if not p or not (p.user_id == user.id or p.email == user.email):
+    if not p or not owns(user, p):
         raise HTTPException(404, "Payment not found.")
     frozen = 0
     for c in db.scalars(select(SavedCard).where(SavedCard.user_id == user.id, SavedCard.fingerprint == p.card_fingerprint)):

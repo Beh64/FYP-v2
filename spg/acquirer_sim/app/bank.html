@@ -19,14 +19,15 @@ button.alt{background:#fff;color:#111827;border:1px solid #9ca3af}
 <script>
 const token = "__TOKEN__", info = __INFO__;
 const c = document.getElementById('c');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const money = v => 'S$' + (v/100).toLocaleString('en-SG',{minimumFractionDigits:2});
 if (info.error || info.state !== 'OPEN') {
-  c.innerHTML = '<h2>Cannot pay</h2><p class="err">' + (info.error || ('This QR code is ' + info.state.toLowerCase() + '.')) + '</p>';
+  c.innerHTML = '<h2>Cannot pay</h2><p class="err">' + esc(info.error || ('This QR code is ' + String(info.state).toLowerCase() + '.')) + '</p>';
 } else {
   const left = Math.max(0, info.expires_in);
   c.innerHTML = `<h2>Pay with QR</h2><div class="small">This simulated bank page stands in for a banking app. No real money moves.</div>
-  <table><tr><th>Pay to</th><td>${info.merchant}</td></tr><tr><th>Amount</th><td><b>${money(info.amount_cents)}</b></td></tr>
-  <tr><th>Reference</th><td>${info.payment_ref}</td></tr><tr><th>Expires in</th><td id="t"></td></tr>
+  <table><tr><th>Pay to</th><td>${esc(info.merchant)}</td></tr><tr><th>Amount</th><td><b>${money(info.amount_cents)}</b></td></tr>
+  <tr><th>Reference</th><td>${esc(info.payment_ref)}</td></tr><tr><th>Expires in</th><td id="t"></td></tr>
   <tr><th>Checks</th><td><span class="pill">&#10003; link valid</span><span class="pill">&#10003; not expired</span></td></tr></table>
   <button id="a">Approve payment</button><button id="d" class="alt">Decline</button><div id="msg"></div>`;
   let s = left; const t = document.getElementById('t');

@@ -46,6 +46,7 @@ class User(Base):
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(nullable=True)
     mfa_enrolled: Mapped[bool] = mapped_column(Boolean, default=False)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False)  # proven by clicking the emailed link
     created_at: Mapped[datetime] = _t()
 
 
@@ -77,6 +78,7 @@ class UserSession(Base):
 class PasswordReset(Base):
     __tablename__ = "password_resets"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)  # SHA-256 of the emailed token
+    purpose: Mapped[str] = mapped_column(String(8), default="RESET")  # RESET (new password) or VERIFY (confirm email)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     expires_at: Mapped[datetime]
     used: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -29,10 +29,10 @@ def seed(db: Session):
         db.add(KybApplication(id="kyb_book", merchant_id="mer_book", checks={"uen_format": True, "sanctions_screen": "clear", "owner_name_match": "to review"}))
         pw = security.ph.hash(DEMO_PASSWORD)
         for uid, email, name, role, mer, totp in DEMO:
-            db.add(User(id=uid, email=email, name=name, password_hash=pw, role=role, merchant_id=mer, mfa_enrolled=True))
+            db.add(User(id=uid, email=email, name=name, password_hash=pw, role=role, merchant_id=mer, mfa_enrolled=True, email_verified=True))
             db.flush()
             db.add(MfaFactor(id="mfa_" + uid, user_id=uid, type="TOTP", secret=seal(config.SEALING_SECRET, totp.encode())))
-        db.add(User(id="usr_book", email="owner@bookcorner.example", name="Book Corner owner", password_hash=pw, role="MERCHANT", merchant_id="mer_book", mfa_enrolled=True))
+        db.add(User(id="usr_book", email="owner@bookcorner.example", name="Book Corner owner", password_hash=pw, role="MERCHANT", merchant_id="mer_book", mfa_enrolled=True, email_verified=True))
         db.flush()
         db.add(MfaFactor(id="mfa_usr_book", user_id="usr_book", type="TOTP", secret=seal(config.SEALING_SECRET, b"MJQXGZJTGIQGC3TD")))
         # sandbox key the demo store uses (its secret comes from DEMO_KEY_SECRET)

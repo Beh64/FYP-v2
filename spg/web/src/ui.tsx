@@ -73,3 +73,7 @@ export function CodeBoxes({ value, onChange, length = 6 }: { value: string; onCh
     </div>
   )
 }
+
+// Drawn as SVG so they look the same on every device (font glyphs for check marks are missing on some systems)
+export const Ok = () => <svg width="14" height="14" viewBox="0 0 14 14" aria-label="yes" role="img" style={{ verticalAlign: '-2px' }}><path d="M2 7.5l3.2 3.2L12 3.5" fill="none" stroke="#166534" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+export const No = () => <svg width="14" height="14" viewBox="0 0 14 14" aria-label="no" role="img" style={{ verticalAlign: '-2px' }}><path d="M3 3l8 8M11 3l-8 8" fill="none" stroke="#9b1c1c" strokeWidth="2.2" strokeLinecap="round" /></svg>

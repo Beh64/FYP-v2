@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { api, money, when } from '../api'
-import { Err, Pill, useLoad, useMfa, usePoll } from '../ui'
+import { Err, No, Ok, Pill, useLoad, useMfa, usePoll } from '../ui'
 import { Shell } from './Layout'
 
 export function Analyst() {
@@ -54,7 +54,7 @@ function Merchants() {
   const { data, error, reload } = useLoad<any[]>('/api/backoffice/merchants')
   const [err, setErr] = useState('')
   const act = async (id: string, action: string) => { setErr(''); try { const c = await ask(`${action} this merchant.`); if (!c) return; await api(`/api/backoffice/merchants/${id}/action`, { body: { action, mfa_code: c } }); reload() } catch (x: any) { setErr(x.message) } }
-  const chk = (c: any) => Object.entries(c).map(([k, v]) => `${v === true || v === 'clear' || v === 'matched' ? '✓' : '!'} ${k.replace(/_/g, ' ')}`).join('  ')
+  const chk = (c: any) => Object.entries(c).map(([k, v]) => <span key={k} style={{ marginRight: 12 }}>{v === true || v === 'clear' || v === 'matched' ? <Ok /> : <b>!</b>} {k.replace(/_/g, ' ')}</span>)
   return (<><h2>Merchant applications (KYB)</h2><Err e={err || error} />
     <div className="card"><table><thead><tr><th>Merchant</th><th>UEN</th><th>Submitted</th><th>Checks</th><th>Status</th><th></th></tr></thead>
       <tbody>{data?.map(m => <tr key={m.id}><td>{m.name}</td><td>{m.uen}</td><td>{m.submitted}</td><td className="small">{chk(m.checks)}</td><td><Pill s={m.status} /></td>
@@ -69,7 +69,7 @@ function Users() {
   const [err, setErr] = useState('')
   const set = async (id: string, status: string) => { setErr(''); try { const c = await ask(`Set this user to ${status}.`); if (!c) return; await api(`/api/backoffice/users/${id}/status`, { body: { status, mfa_code: c } }); reload() } catch (x: any) { setErr(x.message) } }
   return (<><h2>Users</h2><Err e={err || error} /><div className="card"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>MFA</th><th>Status</th><th></th></tr></thead>
-    <tbody>{data?.map(u => <tr key={u.id}><td>{u.name}</td><td>{u.email}</td><td>{u.role}</td><td>{u.mfa ? '✓' : '✗'}</td><td><Pill s={u.status} /></td>
+    <tbody>{data?.map(u => <tr key={u.id}><td>{u.name}</td><td>{u.email}</td><td>{u.role}</td><td>{u.mfa ? <Ok /> : <No />}</td><td><Pill s={u.status} /></td>
       <td>{u.status === 'ACTIVE' ? <button onClick={() => set(u.id, 'DISABLED')}>Disable</button> : <button onClick={() => set(u.id, 'ACTIVE')}>Enable</button>}</td></tr>)}</tbody></table></div></>)
 }
 
@@ -80,7 +80,7 @@ function Audit() {
   usePoll(reload, 8000)
   return (<><h2>Audit log</h2><Err e={error} />
     <div className="gap" style={{ marginBottom: 12 }}><input style={{ width: 280 }} placeholder="Search actor, action or target" value={q} onChange={e => setQ(e.target.value)} aria-label="Search audit log" />
-      <button className="primary" onClick={async () => setV(await api('/api/backoffice/audit/verify', { body: {} }))}>✓ Verify chain</button></div>
+      <button className="primary" onClick={async () => setV(await api('/api/backoffice/audit/verify', { body: {} }))}><Ok /> Verify chain</button></div>
     {v && <div className={v.ok ? 'okbox' : 'err'}>{v.ok ? `Chain verified: ${v.entries.toLocaleString()} entries, no gaps. Every row's hash covers the row before it.` : `Chain broken at entry ${v.broken_at}: ${v.reason}.`}</div>}
     <div className="card"><table style={{ fontSize: 12 }}><thead><tr><th>#</th><th>Time (UTC)</th><th>Actor</th><th>Event</th><th>Target</th><th>prev_hash</th><th>hash</th></tr></thead>
       <tbody>{data?.map(e => <tr key={e.seq}><td>{e.seq}</td><td>{e.ts.replace('T', ' ')}</td><td>{e.actor}</td><td>{e.action}</td><td>{e.target}</td><td className="mono">{e.prev_hash.slice(0, 6)}…{e.prev_hash.slice(-2)}</td><td className="mono">{e.hash.slice(0, 6)}…{e.hash.slice(-2)}</td></tr>)}</tbody></table></div></>)

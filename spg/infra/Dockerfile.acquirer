@@ -1,7 +1,7 @@
 FROM python:3.11-slim
 WORKDIR /srv/acquirer
 COPY infra/requirements-acquirer.txt /tmp/req.txt
-RUN pip install --no-cache-dir -r /tmp/req.txt && useradd -m spg && mkdir -p /srv/acquirer/data && chown spg /srv/acquirer/data
+RUN pip install --no-cache-dir -r /tmp/req.txt && useradd -m spg && mkdir -p /srv/acquirer/data /run/spg-secrets && chown spg /srv/acquirer/data /run/spg-secrets
 COPY common/spgcommon /srv/common/spgcommon
 COPY acquirer_sim/app /srv/acquirer/app
 ENV PYTHONPATH=/srv/common PYTHONUNBUFFERED=1

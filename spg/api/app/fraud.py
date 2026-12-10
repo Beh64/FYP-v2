@@ -65,15 +65,15 @@ def evaluate(rules: list[FraudRule], f: dict) -> tuple[int, list[dict]]:
 
 
 def gather_features(db: Session, p: Payment) -> dict:
-    fp, em, ip = p.card_fingerprint or "-", (p.email or "-").lower(), p.ip or "-"
+    fp, em, ip = p.card_fingerprint, (p.email or "-").lower(), p.ip or "-"  # fp is None for QR payments: no card, no card counters
     who = Payment.email == p.email
     if p.user_id:
         who = who | (Payment.user_id == p.user_id)
-    seen = db.scalars(select(Payment.id).where(Payment.card_fingerprint == fp, Payment.status == "SUCCEEDED", who).limit(1)).first()
+    seen = db.scalars(select(Payment.id).where(Payment.card_fingerprint == fp, Payment.status == "SUCCEEDED", who).limit(1)).first() if fp else True
     return {
         "amount_cents": p.amount_cents,
-        "card_velocity_10m": kv.count(f"vel:card:{fp}", 600),
-        "card_velocity_24h": kv.count(f"vel:card:{fp}", 86400),
+        "card_velocity_10m": kv.count(f"vel:card:{fp}", 600) if fp else 0,
+        "card_velocity_24h": kv.count(f"vel:card:{fp}", 86400) if fp else 0,
         "email_velocity_24h": kv.count(f"vel:email:{em}", 86400),
         "ip_velocity_10m": kv.count(f"vel:ip:{ip}", 600),
         "country_mismatch": int(bool(p.card_country) and p.card_country != p.ip_country),
@@ -87,7 +87,8 @@ def assess(db: Session, p: Payment) -> RiskAssessment:
     ra = RiskAssessment(payment_id=p.id, score=score, band=band_for(score), reasons=why, features=f)
     db.add(ra)
     # count this attempt for future payments (after scoring, so a payment never counts itself)
-    kv.add(f"vel:card:{p.card_fingerprint or '-'}")
+    if p.card_fingerprint:
+        kv.add(f"vel:card:{p.card_fingerprint}")
     kv.add(f"vel:email:{(p.email or '-').lower()}")
     kv.add(f"vel:ip:{p.ip or '-'}", 86400)
     return ra

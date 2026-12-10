@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, when } from '../api'
 import { useAuth } from '../App'
-import { Err, useLoad, useMfa } from '../ui'
+import { Err, Ok, useLoad, useMfa } from '../ui'
 import { Shell } from './Layout'
 
 export function Security() {
@@ -17,7 +17,7 @@ export function Security() {
   return (<>
     <h2>Security</h2>
     <div className="card"><h3>Authenticator app</h3>
-      <p>✓ On · {data?.recovery_left ?? 0} recovery codes left</p>
+      <p><Ok /> On · {data?.recovery_left ?? 0} recovery codes left</p>
       <button onClick={regen}>Make new recovery codes</button>
       <Err e={error} />
       {codes && <div className="warn mt">Save these now. They are not shown again.<div className="mono" style={{ columns: 2, fontSize: 15, marginTop: 8 }}>{codes.map(c => <div key={c}>{c}</div>)}</div></div>}

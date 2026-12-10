@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { Err, useLoad } from '../ui'
+import { Err, No, Ok } from '../ui'
 
 export default function Verify() {
   const [receipt, setReceipt] = useState('')
@@ -25,8 +25,8 @@ export default function Verify() {
       </div>
       <Err e={error} />
       {res && (res.genuine
-        ? <div className="card" style={{ borderColor: '#166534' }}><b style={{ color: '#166534', fontSize: 17 }}>✓ Genuine.</b> {res.message}</div>
-        : <div className="card" style={{ borderColor: '#9b1c1c' }}><b style={{ color: '#9b1c1c', fontSize: 17 }}>✗ Not genuine.</b> <span className="small">{res.message}</span></div>)}
+        ? <div className="card" style={{ borderColor: '#166534' }}><b style={{ color: '#166534', fontSize: 17 }}><Ok /> Genuine.</b> {res.message}</div>
+        : <div className="card" style={{ borderColor: '#9b1c1c' }}><b style={{ color: '#9b1c1c', fontSize: 17 }}><No /> Not genuine.</b> <span className="small">{res.message}</span></div>)}
       {keys && <div className="card"><h3>SPG receipt-signing keys</h3>{keys.map(k => <div key={k.key_id} className="mt"><b>{k.key_id}</b> <span className={'pill ' + k.status}>{k.status}</span><pre className="mono">{k.public_key}</pre></div>)}</div>}
     </div>
   )

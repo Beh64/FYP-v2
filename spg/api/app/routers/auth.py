@@ -36,7 +36,7 @@ class Code(BaseModel):
 
 def user_dict(u: User, db: Session) -> dict:
     m = db.get(Merchant, u.merchant_id) if u.merchant_id else None
-    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role,
+    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "email_verified": u.email_verified,
             "merchant": {"id": m.id, "name": m.name, "status": m.status} if m else None}
 
 
@@ -54,6 +54,40 @@ def enrol_payload(db: Session, u: User) -> dict:
     return {"secret": secret, "uri": security.totp_uri(u, secret), "qr_svg": buf.getvalue().decode()}
 
 
+def send_verification(db: Session, u: User):
+    """Email a link that proves the address belongs to this person. Until then guest payments made with that address stay hidden."""
+    raw = secrets.token_urlsafe(24)
+    db.add(PasswordReset(id=sha256_hex(raw), purpose="VERIFY", user_id=u.id, expires_at=now() + timedelta(hours=24)))
+    security.queue_email(db, u.email, "Confirm your email for SPG", f"Open this link to confirm your email address: {config.PUBLIC_URL}/verify-email?token={raw}")
+
+
+class Token(BaseModel):
+    token: str
+
+
+@router.post("/verify-email")
+def verify_email(body: Token, db: Session = Depends(get_db)):
+    pr = db.get(PasswordReset, sha256_hex(body.token))
+    if not pr or pr.purpose != "VERIFY" or pr.used or pr.expires_at < now():
+        raise HTTPException(400, "This link is not valid or has expired.")
+    u = db.get(User, pr.user_id)
+    u.email_verified, pr.used = True, True
+    audit.record(db, f"user:{u.id}", "email.verified", u.id, {})
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/verify-email/resend")
+def resend_verification(db: Session = Depends(get_db), user: User = Depends(Auth())):
+    if user.email_verified:
+        return {"ok": True}
+    if not kv.hit(f"rl:verify:{user.id}", 3, 3600):
+        raise HTTPException(429, "Too many requests.")
+    send_verification(db, user)
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/register")
 def register(body: Register, request: Request, response: Response, db: Session = Depends(get_db)):
     email = body.email.strip().lower()
@@ -69,8 +103,8 @@ def register(body: Register, request: Request, response: Response, db: Session =
     merchant_id = None
     if body.role == "MERCHANT":
         uen = body.uen.strip().upper()
-        if len(body.business_name.strip()) < 2:
-            raise HTTPException(422, "Enter your business name.")
+        if len(body.business_name.strip()) < 2 or re.search(r"[<>&\"]", body.business_name + body.name):
+            raise HTTPException(422, "Enter your business name and your name without the characters < > & or quotes.")
         ok_uen = bool(re.fullmatch(r"\d{8,9}[A-Z]|[TSR]\d{2}[A-Z]{2}\d{4}[A-Z]", uen))
         if not ok_uen:
             raise HTTPException(422, "Enter a valid UEN, for example 201912345K.")
@@ -83,6 +117,7 @@ def register(body: Register, request: Request, response: Response, db: Session =
     db.add(u)
     db.flush()
     audit.record(db, f"user:{u.id}", "user.registered", u.id, {"role": u.role})
+    send_verification(db, u)
     raw = security.start_session(db, u, "ENROL", request)
     db.commit()
     security.set_cookie(response, raw, "ENROL")
@@ -106,8 +141,7 @@ def login(body: Login, request: Request, response: Response, db: Session = Depen
         audit.record(db, "anonymous", "auth.login_failed", (u.id if u else "unknown"), {"ip": ip})
         db.commit()
         raise HTTPException(401, GENERIC)
-    u.failed_logins = 0
-    stage = "PASSWORD" if u.mfa_enrolled else "ENROL"
+    stage = "PASSWORD" if u.mfa_enrolled else "ENROL"  # failed_logins is NOT reset here: wrong codes at step 2 must keep counting
     raw = security.start_session(db, u, stage, request)
     db.commit()
     security.set_cookie(response, raw, stage)
@@ -116,6 +150,10 @@ def login(body: Login, request: Request, response: Response, db: Session = Depen
 
 @router.post("/login/mfa")
 def login_mfa(body: Code, request: Request, response: Response, db: Session = Depends(get_db), user: User = Depends(Auth(stage="PASSWORD"))):
+    if user.locked_until and user.locked_until > now():  # locked accounts cannot keep guessing codes with an old half-signed-in session
+        request.state.session.revoked = True
+        db.commit()
+        raise HTTPException(401, GENERIC)
     if not kv.hit(f"rl:mfa:{user.id}", 10, 600):
         raise HTTPException(429, "Too many attempts. Sign in again in a few minutes.")
     used_recovery = False
@@ -126,11 +164,13 @@ def login_mfa(body: Code, request: Request, response: Response, db: Session = De
         user.failed_logins += 1
         if user.failed_logins >= security.LOCK_AFTER:
             user.locked_until, user.failed_logins = now() + timedelta(minutes=security.LOCK_MINUTES), 0
+            request.state.session.revoked = True  # the password step must be passed again, which the lock now blocks
             audit.record(db, "system", "auth.locked", user.id, {})
         audit.record(db, "anonymous", "auth.mfa_failed", user.id, {})
         db.commit()
         raise HTTPException(401, GENERIC)
     request.state.session.revoked = True
+    user.failed_logins = 0
     raw = security.start_session(db, user, "FULL", request)
     audit.record(db, f"user:{user.id}", "auth.login", user.id, {"recovery_code": used_recovery})
     db.commit()
@@ -234,7 +274,7 @@ def forgot(body: Forgot, request: Request, db: Session = Depends(get_db)):
     u = db.scalars(select(User).where(User.email == body.email.strip().lower())).first()
     if u:
         raw = secrets.token_urlsafe(24)
-        db.add(PasswordReset(id=sha256_hex(raw), user_id=u.id, expires_at=now() + timedelta(minutes=30)))
+        db.add(PasswordReset(id=sha256_hex(raw), purpose="RESET", user_id=u.id, expires_at=now() + timedelta(minutes=30)))
         security.queue_email(db, u.email, "Reset your SPG password", f"Open this link within 30 minutes: {config.PUBLIC_URL}/reset?token={raw}")
         audit.record(db, "anonymous", "password.reset_requested", u.id, {})
         db.commit()
@@ -249,11 +289,12 @@ class Reset(BaseModel):
 @router.post("/password/reset")
 def reset(body: Reset, db: Session = Depends(get_db)):
     pr = db.get(PasswordReset, sha256_hex(body.token))
-    if not pr or pr.used or pr.expires_at < now():
+    if not pr or pr.purpose != "RESET" or pr.used or pr.expires_at < now():
         raise HTTPException(400, "This reset link is not valid or has expired.")
     u = db.get(User, pr.user_id)
     security.check_password_policy(body.password, u.email)
     u.password_hash, pr.used, u.failed_logins, u.locked_until = security.ph.hash(body.password), True, 0, None
+    u.email_verified = True  # only the owner of the mailbox could have used this link
     for s in db.scalars(select(UserSession).where(UserSession.user_id == u.id)):
         s.revoked = True
     audit.record(db, f"user:{u.id}", "password.reset", u.id, {})

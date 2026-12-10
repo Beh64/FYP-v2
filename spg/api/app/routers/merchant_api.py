@@ -1,5 +1,7 @@
-"""Merchant API (/v1). Requests are signed: SPG-Key (key id), SPG-Timestamp, SPG-Signature = HMAC-SHA256(key, timestamp + "." + body),
-where key = SHA-256(secret) as hex. SPG stores only that hash, never the secret."""
+"""Merchant API (/v1). Requests are signed: SPG-Key (key id), SPG-Timestamp, SPG-Signature =
+HMAC-SHA256(key, timestamp + "." + METHOD + "." + path-with-query + "." + body), where key = SHA-256(secret) as hex.
+The signature covers the method and URL, so a signed GET cannot be turned into a signed refund, and an exact copy of a signed
+POST is refused for the whole 5-minute window. SPG stores only the SHA-256 of the secret, never the secret itself."""
 import json
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy import select
@@ -22,9 +24,13 @@ async def authenticate(request: Request, db: Session = Depends(get_db)) -> Calle
     kid = request.headers.get("spg-key", "")
     key = db.get(ApiKey, kid)
     body = await request.body()
-    if not key or key.status != "ACTIVE" or not check_signature(key.secret_hash.encode(), request.headers.get("spg-timestamp", ""), body,
-                                                                 request.headers.get("spg-signature", "")):
+    target = request.url.path + ("?" + request.url.query if request.url.query else "")
+    signed = f"{request.method}.{target}.".encode() + body
+    sig = request.headers.get("spg-signature", "")
+    if not key or key.status != "ACTIVE" or not check_signature(key.secret_hash.encode(), request.headers.get("spg-timestamp", ""), signed, sig):
         raise HTTPException(401, "Invalid API key, timestamp or signature.")
+    if request.method != "GET" and not kv.first_time("replay:" + sig, 600):  # a copied POST is refused; reads are harmless to repeat
+        raise HTTPException(401, "This signed request was already used.")
     m = db.get(Merchant, key.merchant_id)
     if m.status not in ("ACTIVE", "PENDING") or (key.mode == "LIVE" and m.status != "ACTIVE"):
         raise HTTPException(403, "This merchant account cannot take payments.")
@@ -78,6 +84,9 @@ def list_all(limit: int = 50, db: Session = Depends(get_db), c: Caller = Depends
 async def refund(pid: str, request: Request, db: Session = Depends(get_db), c: Caller = Depends(authenticate)):
     p = own(db, c, pid)
     raw = await request.body()
-    body = json.loads(raw) if raw else {}
+    try:
+        body = json.loads(raw) if raw else {}
+    except ValueError:
+        raise HTTPException(400, "Body must be JSON.")
     r = payments.refund(db, p, body.get("amount_cents"), f"merchant:{c.merchant.id}")
     return {"id": r.id, "status": r.status, "amount_cents": r.amount_cents, "payment": payments.payment_dict(p)}

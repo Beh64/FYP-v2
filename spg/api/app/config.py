@@ -27,7 +27,8 @@ DEMO_KEY_SECRET = env("DEMO_KEY_SECRET", "sk_test_demo_secret_do_not_use_in_prod
 
 SESSION_HOURS = int(env("SESSION_HOURS", "8"))
 STEPUP_SECONDS = int(env("STEPUP_SECONDS", "300"))
-QR_SECONDS = int(env("QR_SECONDS", "300"))
+QR_SECONDS = int(env("QR_SECONDS", "300"))               # one QR code works for 5 minutes
+QR_PAYMENT_MINUTES = int(env("QR_PAYMENT_MINUTES", "30"))  # a QR payment waits this long for the shopper before it expires
 RECONCILE_AFTER = int(env("RECONCILE_AFTER", "20"))
 WEBHOOK_DELAY_SCALE = float(env("WEBHOOK_DELAY_SCALE", "1"))    # 1 = delays of 1 min, 5 min, 30 min, 2 h, 6 h
 WEBHOOK_DELAYS = [60, 300, 1800, 7200, 21600]

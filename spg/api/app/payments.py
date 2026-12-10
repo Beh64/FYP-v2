@@ -299,6 +299,7 @@ def create_qr(db: Session, p: Payment) -> QrToken:
         t.state = "EXPIRED"
     t = QrToken(token=secrets.token_urlsafe(24), payment_id=p.id, expires_at=now() + timedelta(seconds=config.QR_SECONDS))
     db.add(t)
+    p.updated_at = now()  # a fresh code restarts the 30-minute wait
     audit.record(db, "system", "qr.created", p.id, {})
     return t
 
@@ -362,8 +363,9 @@ def refund(db: Session, p: Payment, amount: int | None, actor: str) -> Refund:
     db.refresh(p, with_for_update=True)  # lock the payment row so two refunds cannot both pass the amount check
     if p.status != "SUCCEEDED":
         raise HTTPException(409, "Only a successful payment can be refunded.")
-    amount = amount or (p.amount_cents - p.refunded_cents)
-    if amount <= 0 or p.refunded_cents + amount > p.amount_cents:
+    if amount is None:
+        amount = p.amount_cents - p.refunded_cents
+    if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0 or p.refunded_cents + amount > p.amount_cents:
         raise HTTPException(422, "The refund is more than what is left of the payment.")
     if p.method == "CARD":
         res = vaultclient.call("/internal/refund", {"payment_ref": p.id, "amount_cents": amount, "nonce": secrets.token_hex(8)})
@@ -400,8 +402,14 @@ def decide_review(db: Session, case: ReviewCase, approve: bool, analyst: User, r
     else:
         transition(db, p, "BLOCKED", f"user:{analyst.id}", reason)
     if p.email:
-        security.queue_email(db, p.email, "Your payment was " + ("approved" if approve else "not completed"),
-                             "Your payment passed review and is being processed." if approve else "Your payment could not be completed. Please try another payment method.")
+        if approve and p.status == "PENDING_QR":  # the shopper left the page long ago: send the way back to a fresh QR code
+            msg = ("Your payment passed review. Open this link to get a fresh QR code and finish paying (it works for "
+                   f"{config.QR_PAYMENT_MINUTES} minutes):\n{config.PUBLIC_URL}/checkout/{p.id}?t={checkout_token(p)}")
+        elif approve:
+            msg = "Your payment passed review and is being processed."
+        else:
+            msg = "Your payment could not be completed. Please try another payment method."
+        security.queue_email(db, p.email, "Your payment was " + ("approved" if approve else "not completed"), msg)
     db.commit()
     if p.status == "PROCESSING":
         run_authorisation(db, p)
@@ -434,10 +442,9 @@ def expire_stale(db: Session):
     for p in db.scalars(select(Payment).where(Payment.status == "PENDING_STEPUP", Payment.stepup_expires < t)):
         hold(db, p, "step-up expired")
     for q in db.scalars(select(QrToken).where(QrToken.state == "OPEN", QrToken.expires_at < t)):
-        q.state = "EXPIRED"
-        p = db.get(Payment, q.payment_id)
-        if p.status == "PENDING_QR":
-            transition(db, p, "EXPIRED", "system", "QR code expired")
+        q.state = "EXPIRED"  # the code dies after 5 minutes; the payment itself keeps waiting and the shopper can ask for a new code
+    for p in db.scalars(select(Payment).where(Payment.status == "PENDING_QR", Payment.updated_at < t - timedelta(minutes=config.QR_PAYMENT_MINUTES))):
+        transition(db, p, "EXPIRED", "system", "no QR payment within the waiting time")
     for p in db.scalars(select(Payment).where(Payment.status == "CREATED", Payment.created_at < t - timedelta(hours=2))):
         transition(db, p, "EXPIRED", "system", "never submitted")
     db.commit()

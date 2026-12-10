@@ -1,4 +1,6 @@
-import { Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { api } from '../api'
 import { when } from '../api'
 import { useAuth, homeFor } from '../App'
 import { Err, useLoad, usePoll } from '../ui'
@@ -28,5 +30,19 @@ export function DevInbox() {
       {data?.map(e => <div className="card" key={e.id}><div className="between"><b>{e.subject}</b><span className="small">{when(e.at)}</span></div><div className="small">To: {e.to}</div><pre style={{ whiteSpace: 'pre-wrap', margin: '8px 0 0', font: 'inherit' }}>{e.body}</pre></div>)}
       {data?.length === 0 && <div className="card small">No emails yet.</div>}
     </div>
+  )
+}
+
+export function VerifyEmail() {
+  const [q] = useSearchParams()
+  const { refresh } = useAuth()
+  const [state, setState] = useState<'wait' | 'ok' | string>('wait')
+  useEffect(() => { api('/api/auth/verify-email', { body: { token: q.get('token') } }).then(() => { setState('ok'); refresh() }).catch(e => setState(e.message)) }, [])
+  return (
+    <div className="narrow"><div className="card"><h2>Confirm your email</h2>
+      {state === 'wait' && <p>Checking the link…</p>}
+      {state === 'ok' && <div className="okbox">Your email address is confirmed. Payments you made as a guest with this address now appear in your portal. <Link to="/">Continue</Link></div>}
+      {state !== 'wait' && state !== 'ok' && <Err e={state} />}
+    </div></div>
   )
 }

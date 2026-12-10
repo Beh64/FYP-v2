@@ -228,8 +228,8 @@ async def authorise(request: Request):
         pan = decrypt_card(db, d["token"])
         c = db.get(CardToken, d["token"])
         exp = f"{c.exp_month:02d}/{str(c.exp_year)[2:]}"
-    cvc, exp = _cvc.pop(d["token"], ("000", 0))
-    if exp < time.time():
+    cvc, cvc_expires = _cvc.pop(d["token"], ("000", 0))
+    if cvc_expires < time.time():
         cvc = "000"  # the security code is gone after 60 s (saved cards and held payments are sandbox-only here)
     payload = {"pan": pan, "exp": exp, "cvc": cvc, "amount_cents": d["amount_cents"], "currency": d["currency"],
                "payment_ref": d["payment_ref"], "nonce": d["nonce"]}

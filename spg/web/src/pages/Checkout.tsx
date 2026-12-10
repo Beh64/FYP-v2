@@ -134,7 +134,13 @@ function StepUp({ co, base, t, onUpdate }: any) {
 function QrPanel({ co, base, t, onUpdate }: any) {
   const q = co.qr
   const [error, setError] = useState('')
-  if (!q) return <div className="card"><h3>Waiting…</h3></div>
+  if (!q) return (
+    <div className="card"><h3>This QR code has expired</h3>
+      <p className="small">A QR code works for 5 minutes. Your payment is still open: get a new code to continue.</p>
+      <Err e={error} />
+      <button className="primary" onClick={async () => { try { onUpdate(await api(`${base}/qr/refresh`, { body: { t } })) } catch (x: any) { setError(x.message) } }}>Get a new QR code</button>
+    </div>
+  )
   return (
     <div className="card">
       <h3>Scan to pay</h3>

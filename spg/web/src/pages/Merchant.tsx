@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Route, Routes, useNavigate } from 'react-router-dom'
 import { api, money, when } from '../api'
 import { useAuth } from '../App'
-import { Err, Pill, useLoad, useMfa, usePoll } from '../ui'
+import { Err, No, Ok, Pill, useLoad, useMfa, usePoll } from '../ui'
 import { Shell } from './Layout'
 
 const NAV: [string, string][] = [['/merchant', 'Overview'], ['/merchant/transactions', 'Transactions'], ['/merchant/fraud-rules', 'Fraud rules'], ['/merchant/api-keys', 'API keys'], ['/merchant/webhooks', 'Webhooks'], ['/merchant/team', 'Team']]
@@ -30,7 +30,12 @@ function Detail({ id, onClose, onChange }: { id: string; onClose: () => void; on
   const [err, setErr] = useState('')
   const refund = async () => {
     setErr('')
-    try { await api(`/api/merchant/transactions/${id}/refund`, { body: amt ? { amount_cents: Math.round(parseFloat(amt) * 100) } : {} }); setAmt(''); reload(); onChange() } catch (x: any) { setErr(x.message) }
+    let body: any = {}
+    if (amt.trim()) {
+      if (!/^\d+(\.\d{1,2})?$/.test(amt.trim())) { setErr('Enter the refund as a plain amount such as 5 or 5.50, without a currency sign.'); return }
+      body = { amount_cents: Math.round(parseFloat(amt) * 100) }
+    }
+    try { await api(`/api/merchant/transactions/${id}/refund`, { body }); setAmt(''); reload(); onChange() } catch (x: any) { setErr(x.message) }
   }
   if (!data) return <div className="card">{error || 'Loading…'}</div>
   return (
@@ -71,10 +76,10 @@ function Overview() {
         <p className="small">Click a row to see the reasons behind its risk score.</p>
         <div className="gap mt"><button onClick={() => nav('/merchant/transactions')}>View all</button>
           <a className="btn" href="/api/merchant/transactions.csv">Export CSV (masked)</a>
-          <button onClick={async () => setLedger(await api('/api/merchant/ledger/verify', { body: {} }))}>✓ Verify ledger</button></div>
+          <button onClick={async () => setLedger(await api('/api/merchant/ledger/verify', { body: {} }))}><Ok /> Verify ledger</button></div>
         {ledger && <div className={ledger.ok ? 'okbox' : 'err'}>{ledger.ok ? `Chain verified: ${ledger.entries} entries, no gaps.` : `Broken at entry ${ledger.broken_at}: ${ledger.reason}`}</div>}
       </div>
-      <div className="card"><h3>Security health</h3>{data.health.map((h: any, i: number) => <div key={i} style={{ margin: '6px 0' }}>{h.ok ? '✓' : '!'} {h.text}</div>)}</div>
+      <div className="card"><h3>Security health</h3>{data.health.map((h: any, i: number) => <div key={i} style={{ margin: '6px 0' }}>{h.ok ? <Ok /> : <b>!</b>} {h.text}</div>)}</div>
     </div>
     {open && <Detail id={open} onClose={() => setOpen(null)} onChange={reload} />}
   </>)
@@ -125,7 +130,7 @@ function Keys() {
         <td>{k.status === 'ACTIVE' && <div className="gap"><button onClick={() => run(c => api(`/api/merchant/api-keys/${k.id}/rotate`, { body: { mfa_code: c } }), k.mode === 'LIVE', 'Rotating a live key.')}>Rotate</button>
           <button onClick={() => run(c => api(`/api/merchant/api-keys/${k.id}/revoke`, { body: { mfa_code: c } }), k.mode === 'LIVE', 'Revoking a live key.')}>Revoke</button></div>}</td></tr>)}</tbody></table></div>
     <div className="card"><h3>How requests are signed</h3>
-      <p className="small">Send <b>SPG-Key</b> (the key ID), <b>SPG-Timestamp</b> (Unix seconds) and <b>SPG-Signature</b> = HMAC-SHA256(key, timestamp + "." + body) as hex, where <b>key = SHA-256(secret)</b> as hex. SPG stores only that hash, never your secret. Requests older than 5 minutes are rejected. Add <b>Idempotency-Key</b> to make a retry safe.</p>
+      <p className="small">Send <b>SPG-Key</b> (the key ID), <b>SPG-Timestamp</b> (Unix seconds) and <b>SPG-Signature</b> = HMAC-SHA256(key, timestamp + "." + METHOD + "." + path-with-query + "." + body) as hex, where <b>key = SHA-256(secret)</b> as hex. SPG stores only that hash, never your secret. Requests older than 5 minutes are rejected, and an exact copy of a signed POST is refused. Add <b>Idempotency-Key</b> to make a retry safe.</p>
       <pre className="mono">POST /v1/payments {'{'}"amount_cents": 1290, "currency": "SGD", "order_ref": "ORD-1", "success_url": "…", "cancel_url": "…"{'}'}</pre></div>
   </>)
 }
@@ -204,5 +209,5 @@ function Rules() {
 function Team() {
   const { data, error } = useLoad<any[]>('/api/merchant/team')
   return (<><h2>Team</h2><Err e={error} /><div className="card"><table><thead><tr><th>Name</th><th>Email</th><th>Authenticator</th><th>Status</th></tr></thead>
-    <tbody>{data?.map(u => <tr key={u.email}><td>{u.name}</td><td>{u.email}</td><td>{u.mfa ? '✓ on' : '✗ off'}</td><td><Pill s={u.status} /></td></tr>)}</tbody></table></div></>)
+    <tbody>{data?.map(u => <tr key={u.email}><td>{u.name}</td><td>{u.email}</td><td>{u.mfa ? <><Ok /> on</> : <><No /> off</>}</td><td><Pill s={u.status} /></td></tr>)}</tbody></table></div></>)
 }

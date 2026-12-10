@@ -1,4 +1,11 @@
-# Not tested inside the sandbox where this was written (no container runtime was available). See ../README.md.
+# Not run inside the sandbox where this was written (no container runtime was available). See ../README.md.
+# One host, two VMs (see the physical architecture figure in the TD):
+#   VM 1 "app":   profile app    nginx, spg-api, spg-worker, postgres (spg_db), redis, mailpit, demo-store, acquirer-sim
+#   VM 2 "vault": profile vault  spg-vault, vault-postgres (vault_db)
+# Everything on one machine:  COMPOSE_PROFILES=app,vault docker compose up --build   (the default in .env.example)
+# Two VMs: run the app profile on VM 1 and the vault profile on VM 2, set VAULT_HOST on VM 1 to the address of VM 2
+# (and ACQUIRER_HOST on VM 2 to the address of VM 1), and copy the sealed key ring file (volume "secrets",
+# file service_hmac.json) from VM 1 to VM 2.
 name: spg
 x-secrets: &secrets
   SEALING_SECRET: ${SEALING_SECRET:-dev-sealing-secret-change-me}
@@ -7,7 +14,7 @@ x-api-env: &api-env
   <<: *secrets
   DATABASE_URL: postgresql+psycopg://spg_app:${SPG_DB_PASSWORD:-spg_app_pw_change_me}@postgres:5432/spg_db
   REDIS_URL: redis://redis:6379/0
-  VAULT_INTERNAL_URL: http://spg-vault:8001
+  VAULT_INTERNAL_URL: http://${VAULT_HOST:-spg-vault}:8001
   ACQUIRER_INTERNAL_URL: http://acquirer-sim:8002
   PUBLIC_URL: http://localhost:8080
   VAULT_PUBLIC_URL: http://localhost:8001
@@ -23,12 +30,18 @@ x-api-env: &api-env
 services:
   nginx:
     image: nginx:1.27-alpine
+    profiles: [app]
     ports: ["8080:8080", "8001:8001", "8002:8002"]
-    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
-    depends_on: [spg-api, spg-vault, acquirer-sim]
+    volumes: ["./nginx.conf:/etc/nginx/templates/default.conf.template:ro"]   # host names are filled in from the environment
+    environment:
+      API_HOST: spg-api
+      VAULT_HOST: ${VAULT_HOST:-spg-vault}
+      ACQUIRER_HOST: acquirer-sim
+    depends_on: [spg-api, acquirer-sim]
     networks: [edge, internal]
 
   spg-api:
+    profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.api }
     environment: *api-env
     volumes: ["secrets:/run/spg-secrets"]
@@ -38,6 +51,7 @@ services:
     networks: [internal]
 
   spg-worker:
+    profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.api }
     command: ["python", "-m", "app.worker"]
     environment: *api-env
@@ -46,20 +60,23 @@ services:
     networks: [internal]
 
   spg-vault:
+    profiles: [vault]
     build: { context: .., dockerfile: infra/Dockerfile.vault }
     environment:
       <<: *secrets
-      VAULT_DATABASE_URL: postgresql+psycopg://vault_app:${VAULT_DB_PASSWORD:-vault_app_pw_change_me}@postgres:5432/vault_db
-      ACQUIRER_URL: http://acquirer-sim:8002
+      VAULT_DATABASE_URL: postgresql+psycopg://vault_app:${VAULT_DB_PASSWORD:-vault_app_pw_change_me}@vault-postgres:5432/vault_db
+      ACQUIRER_URL: http://${ACQUIRER_HOST:-acquirer-sim}:8002
       ALLOWED_PARENT_ORIGINS: http://localhost:8080
       FINGERPRINT_SECRET: ${FINGERPRINT_SECRET:-dev-fingerprint-secret}
       TRUST_PROXY: "1"
     volumes: ["secrets:/run/spg-secrets"]
+    ports: ["8101:8001"]   # reached by VM 1 when the vault runs on its own VM; on one machine only Docker uses it
     depends_on:
-      postgres: { condition: service_healthy }
+      vault-postgres: { condition: service_healthy }
     networks: [internal]
 
   acquirer-sim:
+    profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.acquirer }
     environment:
       <<: *secrets
@@ -67,24 +84,43 @@ services:
     volumes: ["secrets:/run/spg-secrets"]
     networks: [internal]
 
-  postgres:
+  postgres:                    # spg_db: everything except card numbers
     image: postgres:16-alpine
+    profiles: [app]
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_admin_pw_change_me}
-    volumes: ["pgdata:/var/lib/postgresql/data", "./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro"]
+      DB_NAME: spg_db
+      DB_USER: spg_app
+      DB_PASSWORD: ${SPG_DB_PASSWORD:-spg_app_pw_change_me}   # read by init-db.sh the first time the volume is created
+    volumes: ["pgdata:/var/lib/postgresql/data", "./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 3s, retries: 20 }
+    networks: [internal]
+
+  vault-postgres:              # vault_db: tokens, encrypted card numbers, wrapped keys. Its own server, user and volume.
+    image: postgres:16-alpine
+    profiles: [vault]
+    environment:
+      POSTGRES_PASSWORD: ${VAULT_POSTGRES_PASSWORD:-vault_admin_pw_change_me}
+      DB_NAME: vault_db
+      DB_USER: vault_app
+      DB_PASSWORD: ${VAULT_DB_PASSWORD:-vault_app_pw_change_me}
+    volumes: ["vaultpg:/var/lib/postgresql/data", "./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 3s, retries: 20 }
     networks: [internal]
 
   redis:
     image: redis:7-alpine
+    profiles: [app]
     networks: [internal]
 
   mailpit:
     image: axllent/mailpit:latest
+    profiles: [app]
     ports: ["8025:8025"]      # web inbox for step-up codes and receipts
     networks: [internal]
 
   demo-store:                  # the pretend merchant; not part of SPG
+    profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.store }
     environment:
       SPG_API_URL: http://spg-api:8000
@@ -96,4 +132,4 @@ services:
     networks: [internal]
 
 networks: { edge: {}, internal: {} }
-volumes: { pgdata: {}, secrets: {} }
+volumes: { pgdata: {}, vaultpg: {}, secrets: {} }

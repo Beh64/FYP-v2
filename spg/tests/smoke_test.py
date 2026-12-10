@@ -11,6 +11,20 @@ VAULT = os.getenv("VAULT", "http://127.0.0.1:8001")
 BANK = os.getenv("BANK", "http://127.0.0.1:8002")
 STORE = os.getenv("STORE", "http://127.0.0.1:8003")
 DB = os.getenv("SPG_DB", os.path.join(os.path.dirname(__file__), "..", ".run", "spg_db.sqlite"))
+PG_URL = os.getenv("DATABASE_URL", "")  # when the stack runs on Postgres, direct database edits go there instead
+
+
+def db_sql(query, args=()):
+    """Run SQL straight on the database (the test plays an attacker with database access). Works for SQLite and Postgres."""
+    if PG_URL.startswith("postgresql"):
+        import psycopg
+        host = PG_URL.split("host=")[1] if "host=" in PG_URL else None
+        with psycopg.connect(PG_URL.replace("postgresql+psycopg://", "postgresql://"), autocommit=True) as c:
+            cur = c.execute(query.replace("?", "%s"), args)
+            return cur.fetchall() if cur.description else []
+    with sqlite3.connect(DB) as con:
+        cur = con.execute(query, args)
+        return cur.fetchall()
 PASSWORD = "SpgDemo#2026!"
 SECRETS = {"admin@spg.example": "JBSWY3DPEHPK3PXP", "analyst@spg.example": "KRSXG5CTMVRXEZLU",
            "merchant@democoffee.example": "MFRGGZDFMZTWQ2LK", "alex@example.com": "NBSWY3DPFQQHO33S"}
@@ -59,14 +73,17 @@ def login(email: str, password: str = PASSWORD, secret: str | None = None) -> ht
     return c
 
 
-def merchant_call(method, path, body=None, key_id="pk_test_demostore", secret=DEMO_SECRET, idem=None, ts=None, tamper=False):
+def merchant_call(method, path, body=None, key_id="pk_test_demostore", secret=DEMO_SECRET, idem=None, ts=None, tamper=False, sign_path=None, headers_override=None):
     raw = json.dumps(body).encode() if body is not None else b""
     ts = str(ts or int(time.time()))
     key = hashlib.sha256(secret.encode()).hexdigest().encode()
-    sig = hmac.new(key, ts.encode() + b"." + (raw + b"x" if tamper else raw), hashlib.sha256).hexdigest()
+    signed = ts.encode() + b"." + method.encode() + b"." + (sign_path or path).encode() + b"." + (raw + b"x" if tamper else raw)
+    sig = hmac.new(key, signed, hashlib.sha256).hexdigest()
     h = {"SPG-Key": key_id, "SPG-Timestamp": ts, "SPG-Signature": sig, "Content-Type": "application/json"}
     if idem:
         h["Idempotency-Key"] = idem
+    if headers_override:
+        h.update(headers_override)
     return httpx.request(method, API + path, content=raw, headers=h, timeout=40)
 
 
@@ -96,12 +113,12 @@ def next_pan():
     return _PANS[_pan_i % len(_PANS)]
 
 
-def pay(shopper: httpx.Client, p, t, pan=None, email=None, method="CARD", country=None, **extra):
+def pay(shopper: httpx.Client, p, t, pan=None, email=None, method="CARD", country=None, ip=None, **extra):
     email = email or f"shopper-{secrets.token_hex(3)}@example.com"
     body = {"t": t, "email": email, "method": method, **extra}
     if method == "CARD" and "saved_card_id" not in extra:
         body["card_token"] = tokenise(pan or next_pan())
-    h = {"X-Forwarded-For": f"10.{secrets.randbelow(250)}.{secrets.randbelow(250)}.{secrets.randbelow(250) + 1}"}  # a different shopper IP each time
+    h = {"X-Forwarded-For": ip or f"10.{secrets.randbelow(250)}.{secrets.randbelow(250)}.{secrets.randbelow(250) + 1}"}  # a different shopper IP each time
     if country:
         h["X-Client-Country"] = country
     return shopper.post(f"/api/checkout/{p['id']}/pay", json=body, headers=h)
@@ -136,9 +153,20 @@ check("unknown key is rejected", merchant_call("POST", "/v1/payments", {"amount_
 check("amount below minimum is rejected", merchant_call("POST", "/v1/payments", {"amount_cents": 5}).status_code == 422)
 idem = secrets.token_hex(4)
 a = merchant_call("POST", "/v1/payments", {"amount_cents": 1500}, idem=idem).json()
+time.sleep(1.1)  # a retry is signed again with a new timestamp, so it is not mistaken for a replay
 b = merchant_call("POST", "/v1/payments", {"amount_cents": 1500}, idem=idem).json()
 check("same Idempotency-Key returns the same payment", a["id"] == b["id"])
+time.sleep(1.1)
 check("same key with a different body is refused", merchant_call("POST", "/v1/payments", {"amount_cents": 1600}, idem=idem).status_code == 422)
+# replay: the exact same signed POST sent twice
+_ts = int(time.time()); _body = {"amount_cents": 1700, "order_ref": "REPLAY"}
+first = merchant_call("POST", "/v1/payments", _body, ts=_ts)
+again = merchant_call("POST", "/v1/payments", _body, ts=_ts)
+check("an exact copy of a signed POST is refused (replay)", first.status_code == 201 and again.status_code == 401, again.text[:80])
+# the signature is tied to the method and path
+_gp = first.json()["id"]
+check("signature made for another URL is refused", merchant_call("GET", f"/v1/payments/{_gp}", sign_path="/v1/payments").status_code == 401)
+check("signature made for a GET cannot be reused on a POST refund", merchant_call("POST", f"/v1/payments/{_gp}/refund", {}, sign_path=f"/v1/payments/{_gp}").status_code == 401)
 check("CSRF: browser POST without the custom header is refused", httpx.post(API + "/api/auth/login", json={"email": "a@b.co", "password": "x"}).status_code == 403)
 
 section("Card payment, low risk")
@@ -275,8 +303,7 @@ for _ in range(6):
     msgs.add(x.json()["detail"])
 check("wrong email and wrong password give the same message", msgs == {"Email, password or code is not correct."}, msgs)
 check("account is locked after 5 failures (even the right password fails)", lock.post("/api/auth/login", json={"email": "admin@spg.example", "password": PASSWORD}).status_code == 401)
-with sqlite3.connect(DB) as con:  # let the admin back in for the rest of the test
-    con.execute("update users set locked_until=null, failed_logins=0 where id='usr_admin'")
+db_sql("update users set locked_until=null, failed_logins=0 where id='usr_admin'")  # let the admin back in for the rest of the test
 
 section("Customer portal")
 alex = login("alex@example.com")
@@ -326,13 +353,11 @@ section("Administrator: audit chain, keys, KYB")
 admin = login("admin@spg.example")
 v = admin.post("/api/backoffice/audit/verify").json()
 check("audit chain verifies", v["ok"] and v["entries"] > 50, v)
-with sqlite3.connect(DB) as con:
-    row = con.execute("select seq, detail from audit_events where seq=10").fetchone()
-    con.execute("update audit_events set detail='{\"tampered\":true}' where seq=10")
+row = db_sql("select seq, detail from audit_events where seq=10")[0]
+db_sql("update audit_events set detail='{\"tampered\":true}' where seq=10")
 v = admin.post("/api/backoffice/audit/verify").json()
 check("editing one audit row is detected", not v["ok"] and v["broken_at"] == 10, v)
-with sqlite3.connect(DB) as con:
-    con.execute("update audit_events set detail=? where seq=10", (row[1],))
+db_sql("update audit_events set detail=? where seq=10", (row[1],))
 check("restored chain verifies again", admin.post("/api/backoffice/audit/verify").json()["ok"])
 check("analyst cannot use admin tools", analyst.get("/api/backoffice/keys").status_code == 403)
 check("key rotation needs MFA", admin.post("/api/backoffice/keys/rotate", json={"purpose": "RECEIPT_SIGNING", "mfa_code": "000000"}).status_code == 403)
@@ -432,6 +457,83 @@ dr = admin2.get("/api/backoffice/default-rules").json()["rules"]
 rule = next(x for x in dr if x["name"] == "New card")
 r = admin2.post(f"/api/backoffice/default-rules/{rule['id']}", json={"value": rule["value"], "points": 12, "status": "ACTIVE", "mfa_code": totp(SECRETS["admin@spg.example"])})
 check("admin changes a default rule (MFA)", r.status_code == 200, r.text)
+
+
+section("Fixes from the partner review")
+# --- 24 h velocity counter keeps events that the 10-minute count does not need
+sys.path[:0] = [os.path.join(os.path.dirname(__file__), "..", "api"), os.path.join(os.path.dirname(__file__), "..", "common")]
+from app import kv  # noqa: E402
+_k = "vel:card:test-" + secrets.token_hex(3)
+kv._mem[_k] = [time.time() - 7200] * 7
+check("10-minute count ignores old events", kv.count(_k, 600) == 0)
+check("24-hour count still sees them afterwards (counting does not delete)", kv.count(_k, 86400) == 7)
+check("a signed request can only be seen once", kv.first_time("t-" + _k, 60) and not kv.first_time("t-" + _k, 60))
+# --- QR payments are not one shared "card"
+qr_ok = 0
+for i in range(6):
+    p, t = new_payment(2400)
+    r = pay(shopper, p, t, method="QR", email=f"qrperson{i}-{secrets.token_hex(2)}@example.com")
+    qr_ok += r.json()["status"] == "PENDING_QR"
+check("six strangers paying by QR are not pushed into step-up by a shared card counter", qr_ok == 6, qr_ok)
+# --- refund amounts
+p, t = new_payment(5000); pay(shopper, p, t)
+check("refund of 0 is refused (not read as 'everything')", merchant_call("POST", f"/v1/payments/{p['id']}/refund", {"amount_cents": 0}).status_code == 422)
+check("refund of a text amount is refused", merchant_call("POST", f"/v1/payments/{p['id']}/refund", {"amount_cents": "$5"}).status_code == 422)
+check("refund of a negative amount is refused", merchant_call("POST", f"/v1/payments/{p['id']}/refund", {"amount_cents": -100}).status_code == 422)
+check("nothing was refunded by those bad requests", merchant_call("GET", f"/v1/payments/{p['id']}").json()["refunded_cents"] == 0)
+# --- a held QR payment: approval sends a way back, and an expired code can be renewed
+em = f"heldqr-{secrets.token_hex(3)}@example.com"
+same_ip = "10.77.7.7"
+held = None
+for i in range(8):
+    p, t = new_payment(129900)
+    r = pay(shopper, p, t, method="QR", email=em, ip=same_ip)
+    if r.json()["status"] == "HELD":
+        held = (p, t); break
+check("a big QR order from a busy IP and email is HELD", held is not None, r.json()["status"])
+if held:
+    p, t = held
+    an = login("analyst@spg.example")
+    case = next(c for c in an.get("/api/backoffice/reviews").json() if c["payment_id"] == p["id"])
+    r = an.post(f"/api/backoffice/reviews/{case['case_id']}/decision", json={"approve": True, "reason": "Verified with the shop owner"})
+    check("analyst approves the held QR payment -> waits for the shopper (PENDING_QR)", r.json()["status"] == "PENDING_QR", r.text)
+    mail = wait_for(lambda: [e for e in emails_for(em) if "approved" in e["subject"]], 10)
+    check("the shopper is emailed a link back to the checkout", bool(mail) and "/checkout/" in mail[0]["body"])
+    db_sql("update qr_tokens set expires_at = '2000-01-01 00:00:00' where payment_id = ?", (p["id"],))
+    v = shopper.get(f"/api/checkout/{p['id']}", params={"t": t}).json()
+    check("an expired QR code leaves the payment open with a 'get a new code' option", v["status"] == "PENDING_QR" and v.get("qr_expired") and "qr" not in v, v["status"])
+    v = shopper.post(f"/api/checkout/{p['id']}/qr/refresh", json={"t": t}).json()
+    check("a new QR code can be requested", bool(v.get("qr")))
+# --- someone registering with another person's email must not see that person's guest payments
+victim = f"victim-{secrets.token_hex(3)}@example.com"
+p, t = new_payment(3100); pay(shopper, p, t, email=victim)
+atk = browser()
+rg = atk.post("/api/auth/register", json={"email": victim, "password": "Attacker-passphrase-9", "name": "Not The Owner"}).json()
+atk.post("/api/auth/enrol/confirm", json={"code": totp(rg["secret"])})
+check("registering with someone else's email does not reveal their payments", atk.get("/api/customer/payments").json() == [])
+link = wait_for(lambda: [e for e in emails_for(victim) if "Confirm your email" in e["subject"]], 10)[0]["body"]
+check("the confirm-email link works for the real mailbox owner", atk.post("/api/auth/verify-email", json={"token": link.split("token=")[1].strip()}).status_code == 200)
+check("after confirmation the guest payments appear", len(atk.get("/api/customer/payments").json()) >= 1)
+check("a reset token cannot be used as an email-confirmation token", atk.post("/api/auth/verify-email", json={"token": "nonsense"}).status_code == 400)
+# --- MFA step: guessing codes counts, locks, and does not reset
+um = f"lock-{secrets.token_hex(3)}@example.com"
+rg = browser(); info = rg.post("/api/auth/register", json={"email": um, "password": "Lockout-passphrase-1", "name": "Lock Test"}).json()
+rg.post("/api/auth/enrol/confirm", json={"code": totp(info["secret"])})
+def start():
+    c = browser(); assert c.post("/api/auth/login", json={"email": um, "password": "Lockout-passphrase-1"}).status_code == 200; return c
+c1 = start()
+for _ in range(3): c1.post("/api/auth/login/mfa", json={"code": "000000"})
+c2 = start()  # a fresh password login must not wipe the failure count
+for _ in range(2): c2.post("/api/auth/login/mfa", json={"code": "000000"})
+good = c2.post("/api/auth/login/mfa", json={"code": totp(info["secret"])})
+check("5 wrong codes across two logins lock the account (even a right code is then refused)", good.status_code == 401, good.text[:80])
+check("the half-signed-in session is dead after the lock", c2.get("/api/auth/me").json().get("user") is None)
+check("password login is refused while locked", browser().post("/api/auth/login", json={"email": um, "password": "Lockout-passphrase-1"}).status_code == 401)
+# --- markup in names and in URLs
+check("business name with markup is refused at registration", browser().post("/api/auth/register", json={"email": f"x{secrets.token_hex(3)}@example.com", "password": "Passphrase-long-1", "name": "A B", "role": "MERCHANT", "business_name": "<img src=x onerror=alert(1)>", "uen": "201912345K"}).status_code == 422)
+check("bank page refuses a token with script characters", httpx.get(BANK + "/bank/qr/%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E").status_code == 404)
+bad = httpx.post(STORE + "/spg/webhook", content=json.dumps({"type": "<img src=x onerror=alert(1)>", "data": {"order_ref": "<script>alert(1)</script>", "status": "X"}}).encode(), headers={"SPG-Signature": "t=1,v1=00"})
+check("the store keeps hostile webhook text only as inert, shortened text", bad.status_code == 400)
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -1,6 +1,6 @@
 """Demo Coffee Store: a stand-in merchant site that is NOT part of SPG. It uses the SPG merchant API like a real shop would:
 signed payment creation, hosted checkout, signed webhooks and refunds."""
-import hashlib, hmac, json, os, secrets, sqlite3, time
+import hashlib, hmac, html, json, os, secrets, sqlite3, time
 
 import httpx
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -27,7 +27,8 @@ def spg(method: str, path: str, body: dict | None = None, idem: str | None = Non
     raw = json.dumps(body).encode() if body is not None else b""
     ts = str(int(time.time()))
     key = hashlib.sha256(SECRET.encode()).hexdigest().encode()  # the HMAC key is SHA-256(secret), as in the SPG docs
-    sig = hmac.new(key, ts.encode() + b"." + raw, hashlib.sha256).hexdigest()
+    signed = ts.encode() + b"." + method.encode() + b"." + path.encode() + b"." + raw  # timestamp . METHOD . path . body
+    sig = hmac.new(key, signed, hashlib.sha256).hexdigest()
     headers = {"SPG-Key": KEY_ID, "SPG-Timestamp": ts, "SPG-Signature": sig, "Content-Type": "application/json"}
     if idem:
         headers["Idempotency-Key"] = idem
@@ -78,7 +79,7 @@ async def webhook(request: Request):
         good = False
     event = json.loads(body or b"{}")
     data = event.get("data", {})
-    db.execute("insert into hooks(type,order_ref,valid,at) values(?,?,?,?)", (event.get("type"), data.get("order_ref", ""), int(good), time.time()))
+    db.execute("insert into hooks(type,order_ref,valid,at) values(?,?,?,?)", (str(event.get("type"))[:40], str(data.get("order_ref", ""))[:40], int(good), time.time()))
     if good and data.get("order_ref"):
         db.execute("update orders set status=? where order_ref=?", (data["status"], data["order_ref"]))
     db.commit()
@@ -113,10 +114,11 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 8px;
 <div class="card" style="margin-top:14px"><h3>Merchant view: payments</h3><table id="orders"><tr><th>Order</th><th>Amount</th><th>Status</th><th></th></tr></table></div>
 <div class="card"><h3>Signed webhooks received</h3><table id="hooks"><tr><th>Event</th><th>Order</th><th>Signature</th></tr></table></div></main>
 <script>
+const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const money=c=>'S$'+(c/100).toLocaleString('en-SG',{minimumFractionDigits:2});
 async function load(){const s=await (await fetch('/state')).json();
- document.getElementById('orders').innerHTML='<tr><th>Order</th><th>Amount</th><th>Status</th><th></th></tr>'+s.orders.map(o=>`<tr><td>${o.order}</td><td>${money(o.amount)}</td><td><span class="pill ${o.status}">${o.status}</span></td><td>${o.status==='SUCCEEDED'?`<form method="post" action="/refund/${o.payment_id}"><button class="alt">Refund</button></form>`:''}</td></tr>`).join('');
- document.getElementById('hooks').innerHTML='<tr><th>Event</th><th>Order</th><th>Signature</th></tr>'+s.hooks.map(h=>`<tr><td>${h.type}</td><td>${h.order||'-'}</td><td>${h.valid?'&#10003; valid':'&#10007; invalid'}</td></tr>`).join('');}
+ document.getElementById('orders').innerHTML='<tr><th>Order</th><th>Amount</th><th>Status</th><th></th></tr>'+s.orders.map(o=>`<tr><td>${esc(o.order)}</td><td>${money(o.amount)}</td><td><span class="pill ${esc(o.status)}">${esc(o.status)}</span></td><td>${o.status==='SUCCEEDED'?`<form method="post" action="/refund/${encodeURIComponent(o.payment_id)}"><button class="alt">Refund</button></form>`:''}</td></tr>`).join('');
+ document.getElementById('hooks').innerHTML='<tr><th>Event</th><th>Order</th><th>Signature</th></tr>'+s.hooks.map(h=>`<tr><td>${esc(h.type)}</td><td>${esc(h.order||'-')}</td><td>${h.valid?'&#10003; valid':'&#10007; invalid'}</td></tr>`).join('');}
 load();setInterval(load,2500);
 </script></body></html>"""
 
@@ -126,6 +128,6 @@ def home(thanks: str = "", cancelled: str = ""):
     prods = "".join(f'<div class="card"><h3>{n}</h3><div class="small">{d}</div><div class="row"><b style="font-size:20px">S${a / 100:,.2f}</b>'
                     f'<form method="post" action="/buy"><input type="hidden" name="product" value="{k}"><button>Buy now</button></form></div></div>'
                     for k, (n, d, a) in PRODUCTS.items())
-    banner = f'<div class="banner">Back from checkout for order {thanks}. The status below comes from SPG.</div>' if thanks else ""
-    banner += f'<div class="banner">Checkout cancelled for order {cancelled}.</div>' if cancelled else ""
+    banner = f'<div class="banner">Back from checkout for order {html.escape(thanks)}. The status below comes from SPG.</div>' if thanks else ""
+    banner += f'<div class="banner">Checkout cancelled for order {html.escape(cancelled)}.</div>' if cancelled else ""
     return PAGE.replace("__PRODUCTS__", prods).replace("__BANNER__", banner)
