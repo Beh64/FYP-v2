@@ -43,10 +43,18 @@ def install():
     _installed = True
     old = logging.getLogRecordFactory()
 
+    def clean(v):
+        return scrub(v) if isinstance(v, str) else v
+
     def factory(*args, **kwargs):
         rec = old(*args, **kwargs)
         try:
-            rec.msg, rec.args = scrub(rec.getMessage()), ()
+            # Keep rec.args as it was (uvicorn's access formatter unpacks five of them): clean each value in place.
+            rec.msg = clean(rec.msg)
+            if isinstance(rec.args, tuple):
+                rec.args = tuple(clean(a) for a in rec.args)
+            elif isinstance(rec.args, dict):
+                rec.args = {k: clean(v) for k, v in rec.args.items()}
         except Exception:
             pass
         return rec

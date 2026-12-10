@@ -12,7 +12,7 @@ spg/
   web/           React + TypeScript + Vite single-page app (checkout, portals, consoles, receipt verifier)
   common/        spgcommon: HMAC signing, sealing, key ring, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
-  tests/         smoke_test.py: plays every actor against a running stack (162 checks)
+  tests/         smoke_test.py: plays every actor against a running stack (163 checks)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
@@ -26,7 +26,7 @@ pip install -r infra/requirements-api.txt -r infra/requirements-vault.txt   # on
 (cd web && npm install && npm run build)           # the API serves web/dist
 ./run_dev.sh start                                  # api :8000, vault :8001, bank :8002, demo store :8003, worker
 ./run_dev.sh status
-python tests/smoke_test.py                          # optional: 162 end-to-end checks (needs pyotp and httpx)
+python tests/smoke_test.py                          # optional: 163 end-to-end checks (needs pyotp and httpx)
 ./run_dev.sh stop
 ```
 

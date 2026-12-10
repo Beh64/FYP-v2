@@ -130,3 +130,13 @@ Assumption to confirm: "1 machine + 2 VMs" was read as one host running a VM for
 | State machine missing cancel paths | Added from CREATED and PENDING_QR; figure enlarged. |
 | Class diagrams too small | Seven small diagrams, left to right, 7 to 12 pt text. The full list of functions is in Table 6.9. |
 | Figure 3 shows an untested 2-VM layout | Caption and figure now say it is a target deployment that has not been run. |
+
+## Docker run findings (December 2026)
+
+Found by reading the container logs from the first Docker Compose run on a Mac.
+
+| Finding | Fix |
+|---|---|
+| Every request in `spg-api`, `spg-vault` and `acquirer-sim` printed `--- Logging error ---` (`not enough values to unpack`) | The log scrubber replaced `record.args` with an empty tuple, and uvicorn's access formatter reads five values from it. The scrubber now cleans the message and each argument and keeps the structure. `run_dev.sh` uses `--log-level warning`, so the smoke test never printed access lines. A new check formats an access record through uvicorn's formatter, and the stack was also run at the default log level (0 logging errors in 273 api lines). 163 checks. |
+| Nginx access log would hold the `?t=` checkout token and QR tokens | `nginx.conf` has its own `log_format` (no query string, `[hidden]` after `/bank/qr/` and `/api/qr/`), set in each `server` block so the image's default log is replaced. **Not run**: the syntax needs a real Nginx, so the Docker run on the Mac is the first test. |
+| Postgres log line `relation "key_versions" does not exist` | The worker polls before the API has created the tables. Harmless, left as is. |

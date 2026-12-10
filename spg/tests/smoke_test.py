@@ -585,6 +585,16 @@ for exp, why in (("0120", "already expired"), ("1330", "month 13"), ("abc", "not
     check(f"expiry '{exp}' is refused ({why})", httpx.post(VAULT + "/vault/tokens", json={"number": "4242424242424242", "exp": exp, "cvc": "123"}).status_code == 422)
 from spgcommon import logscrub  # noqa: E402
 check("logs hide card numbers", "4242" not in logscrub.scrub("charge 4242 4242 4242 4242 ok") and "[card number hidden]" in logscrub.scrub("pan=4111111111111111"))
+import logging  # noqa: E402
+from uvicorn.logging import AccessFormatter  # noqa: E402
+logscrub.install()
+_rec = logging.getLogRecordFactory()("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+                                     ("1.2.3.4:5", "GET", "/api/checkout/pay_1?t=SECRETVALUE", "1.1", 200), None)
+try:
+    _line = AccessFormatter('%(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False).format(_rec)
+except Exception as _e:  # the earlier version crashed here
+    _line = f"CRASH {_e}"
+check("uvicorn's access log still formats after scrubbing, and the checkout token is hidden", "CRASH" not in _line and "SECRETVALUE" not in _line and "200" in _line, _line)
 check("logs keep ordinary numbers", logscrub.scrub("order 1234567890123 total 12.90") == "order 1234567890123 total 12.90")
 check("logs hide card tokens, API secrets and one-time links", all(x not in logscrub.scrub(y) for x, y in [("tok_abcdefgh1234", "got tok_abcdefgh1234"), ("sk_test_abcdef123", "key sk_test_abcdef123"),
       ("Tq3x9AAAA", "GET /bank/qr/Tq3x9AAAA HTTP/1.1"), ("1.kid.abcd", "GET /api/checkout/pay_1?t=1.kid.abcd 200")]))
