@@ -30,6 +30,24 @@ def record(db: Session, actor: str, action: str, target: str = "", detail: dict 
         return ev
 
 
+def install_append_only(engine) -> None:
+    """The database itself refuses UPDATE, DELETE and TRUNCATE on audit_events. Someone with database admin rights can still
+    drop these triggers, which is why every row also carries the hash of the row before it (verify_chain)."""
+    name = engine.dialect.name
+    with engine.begin() as c:
+        if name == "sqlite":
+            for ev in ("UPDATE", "DELETE"):
+                c.exec_driver_sql(f"CREATE TRIGGER IF NOT EXISTS audit_no_{ev.lower()} BEFORE {ev} ON audit_events "
+                                  "BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END")
+        elif name == "postgresql":
+            c.exec_driver_sql("CREATE OR REPLACE FUNCTION audit_append_only() RETURNS trigger AS $$ "
+                              "BEGIN RAISE EXCEPTION 'audit_events is append-only'; END $$ LANGUAGE plpgsql")
+            c.exec_driver_sql("DROP TRIGGER IF EXISTS audit_no_change ON audit_events")
+            c.exec_driver_sql("CREATE TRIGGER audit_no_change BEFORE UPDATE OR DELETE ON audit_events FOR EACH ROW EXECUTE FUNCTION audit_append_only()")
+            c.exec_driver_sql("DROP TRIGGER IF EXISTS audit_no_truncate ON audit_events")
+            c.exec_driver_sql("CREATE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit_events FOR EACH STATEMENT EXECUTE FUNCTION audit_append_only()")
+
+
 def verify_chain(db: Session) -> dict:
     prev, n = GENESIS, 0
     for ev in db.scalars(select(AuditEvent).order_by(AuditEvent.seq)):

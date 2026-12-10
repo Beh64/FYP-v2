@@ -40,7 +40,7 @@ def view(db: Session, p: Payment, user: User | None) -> dict:
     if p.status == "PENDING_QR":
         q = db.scalars(select(QrToken).where(QrToken.payment_id == p.id, QrToken.state == "OPEN").order_by(QrToken.created_at.desc())).first()
         if q and q.expires_at > now():
-            url = f"{config.BANK_PUBLIC_URL}/bank/qr/{q.token}"
+            url = f"{config.BANK_PUBLIC_URL}/bank/qr/{payments.qr_token_for(q.id)}"
             out["qr"] = {"svg": payments.qr_svg(url), "url": url, "expires_in": max(0, int((q.expires_at - now()).total_seconds()))}
         else:
             out["qr_expired"] = True  # the page offers "Get a new QR code"

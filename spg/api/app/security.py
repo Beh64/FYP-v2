@@ -1,5 +1,5 @@
 """Passwords (Argon2id), TOTP, recovery codes, cookie sessions, role checks and CSRF protection."""
-import re, secrets
+import re, secrets, time
 from datetime import timedelta
 
 import pyotp
@@ -64,7 +64,7 @@ def check_totp(db: Session, factor: MfaFactor, code: str) -> bool:
     if not re.fullmatch(r"\d{6}", code):
         return False
     t = pyotp.TOTP(unseal(config.SEALING_SECRET, factor.secret).decode())
-    now_ts = int(now().timestamp())
+    now_ts = int(time.time())  # Unix time is always UTC; never use naive datetime.timestamp() here
     for off in (-1, 0, 1):
         step = now_ts // 30 + off
         if secrets.compare_digest(t.at(step * 30), code) and step > factor.last_step:

@@ -1,5 +1,5 @@
 """Payment orchestration: state machine, fraud decision, step-up, vault/acquirer calls, QR, refunds, receipts, webhooks."""
-import io, json, secrets, time, uuid
+import base64, hashlib, hmac, io, json, secrets, time, uuid
 from datetime import timedelta
 
 import httpx, qrcode, qrcode.image.svg
@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from spgcommon.crypto import b64, ec_verify, hmac_hex, sha256_hex, sign_body, unseal
 from . import audit, config, fraud, keys, security, vaultclient
-from .models import (Merchant, Payment, PaymentEvent, QrToken, Receipt, Refund, ReviewCase, SavedCard, User, WebhookDelivery,
+from .models import (to_epoch, Merchant, Payment, PaymentEvent, QrToken, Receipt, Refund, ReviewCase, SavedCard, User, WebhookDelivery,
                      WebhookEndpoint, now)
 
 TRANSITIONS = {
@@ -60,7 +60,7 @@ def payment_dict(p: Payment) -> dict:
     return {"id": p.id, "order_ref": p.order_ref, "description": p.description, "amount_cents": p.amount_cents, "currency": p.currency,
             "refunded_cents": p.refunded_cents, "status": p.status, "method": p.method, "mode": p.mode,
             "card": {"brand": p.card_brand, "last4": p.card_last4} if p.card_last4 else None,
-            "failure_reason": p.failure_reason, "created": int(p.created_at.timestamp())}
+            "failure_reason": p.failure_reason, "created": to_epoch(p.created_at)}
 
 
 # ------------------------------------------------------------------ webhooks (signed, retried by spg-worker)
@@ -294,14 +294,26 @@ def receipt_pdf(r: Receipt, status: str = "") -> bytes:
 
 
 # ------------------------------------------------------------------ QR payments
+def qr_token_for(qr_id: str) -> str:
+    """The secret token in the QR link: the id plus an HMAC only this server can compute. It is never stored."""
+    key = hashlib.sha256(b"spg-qr:" + config.SEALING_SECRET.encode()).digest()
+    return qr_id + "_" + base64.urlsafe_b64encode(hmac.new(key, qr_id.encode(), hashlib.sha256).digest()).decode().rstrip("=")[:32]
+
+
 def create_qr(db: Session, p: Payment) -> QrToken:
     for t in db.scalars(select(QrToken).where(QrToken.payment_id == p.id, QrToken.state == "OPEN")):
         t.state = "EXPIRED"
-    t = QrToken(token=secrets.token_urlsafe(24), payment_id=p.id, expires_at=now() + timedelta(seconds=config.QR_SECONDS))
+    qr_id = "qr" + secrets.token_hex(8)
+    t = QrToken(id=qr_id, token_hash=sha256_hex(qr_token_for(qr_id)), payment_id=p.id, expires_at=now() + timedelta(seconds=config.QR_SECONDS))
     db.add(t)
     p.updated_at = now()  # a fresh code restarts the 30-minute wait
     audit.record(db, "system", "qr.created", p.id, {})
     return t
+
+
+def find_qr(db: Session, token: str, lock: bool = False) -> QrToken | None:
+    stmt = select(QrToken).where(QrToken.token_hash == sha256_hex(token))
+    return db.scalars(stmt.with_for_update() if lock else stmt).first()
 
 
 def qr_svg(url: str) -> str:
@@ -331,7 +343,7 @@ def qr_callback(db: Session, payload: dict, signature: str):
         raise HTTPException(401, "bad signature")
     if abs(time.time() - int(payload.get("ts", 0))) > 300:
         raise HTTPException(400, "callback is too old")
-    t = db.get(QrToken, payload.get("token", ""), with_for_update=True)
+    t = find_qr(db, str(payload.get("token", "")), lock=True)  # locked: two callbacks cannot both succeed
     if not t or t.state != "OPEN" or t.expires_at < now():
         raise HTTPException(409, "The QR code is used, expired or unknown.")
     p = db.get(Payment, t.payment_id)
@@ -347,7 +359,7 @@ def qr_callback(db: Session, payload: dict, signature: str):
 
 
 def qr_info(db: Session, token: str) -> dict | None:
-    t = db.get(QrToken, token)
+    t = find_qr(db, token)
     if not t:
         return None
     p = db.get(Payment, t.payment_id)

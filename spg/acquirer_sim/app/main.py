@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
+from spgcommon import logscrub
 from spgcommon.crypto import Keyring, ec_public_pem, ec_sign, load_or_create_ec, verify_internal
 
 DATABASE_URL = os.getenv("ACQUIRER_DATABASE_URL", "sqlite:///./data/acquirer.db")
@@ -36,10 +37,11 @@ class Auth(Base):
     message: Mapped[str | None]
     amount_cents: Mapped[int]
     refunded_cents: Mapped[int] = mapped_column(default=0)
-    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
 Base.metadata.create_all(engine)
+logscrub.install()
 
 SCENARIOS = {  # PAN -> (status, message)
     "4000000000000002": ("DECLINED", "Card declined by the issuer."),

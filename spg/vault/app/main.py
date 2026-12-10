@@ -3,6 +3,10 @@ envelope encryption with a versioned master key) and talks to the Simulated Acqu
 import json, os, re, secrets, time, threading
 from datetime import datetime, timezone
 
+
+def utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)  # naive UTC, same as the API
+
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.keywrap import aes_key_wrap, aes_key_unwrap
@@ -11,6 +15,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import ForeignKey, LargeBinary, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
+from spgcommon import logscrub
 from spgcommon.crypto import Keyring, ec_verify, hmac_hex, internal_headers, seal, unseal, verify_internal
 
 DATABASE_URL = os.getenv("VAULT_DATABASE_URL", "sqlite:///./data/vault.db")
@@ -37,7 +42,7 @@ class MasterKeyVersion(Base):
     version: Mapped[str] = mapped_column(String(20), primary_key=True)
     status: Mapped[str] = mapped_column(String(10))  # ACTIVE, RETIRED, REVOKED
     sealed_key: Mapped[str] = mapped_column(String(200))
-    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
 
@@ -57,7 +62,7 @@ class CardToken(Base):
     exp_year: Mapped[int]
     country: Mapped[str] = mapped_column(String(2))
     fingerprint: Mapped[str] = mapped_column(String(64), index=True)
-    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class EncryptedPan(Base):
@@ -70,6 +75,7 @@ class EncryptedPan(Base):
 
 
 Base.metadata.create_all(engine)
+logscrub.install()
 
 # Published test cards only (ENC-08): number -> (country, brand)
 TEST_CARDS = {
@@ -163,22 +169,29 @@ async def create_token(request: Request):
     _rate[ip] = hits + [now]
     body = await request.json()
     pan = re.sub(r"\D", "", str(body.get("number", "")))
-    m = re.match(r"^(\d{1,2})\s*/\s*(\d{2})$", str(body.get("exp", "")).strip())
+    # accepts 12/30, 12 / 30, 12/2030, 1230 and 122030
+    m = re.match(r"^(\d{1,2})\s*/?\s*(\d{2}|\d{4})$", str(body.get("exp", "")).strip())
     cvc = re.sub(r"\D", "", str(body.get("cvc", "")))
     if not luhn(pan) or pan not in TEST_CARDS:
         raise HTTPException(422, "Only the published test cards are accepted.")
-    if not m or not (1 <= int(m.group(1)) <= 12) or len(cvc) not in (3, 4):
-        raise HTTPException(422, "Check the expiry date and security code.")
+    if not m or not (1 <= int(m.group(1)) <= 12):
+        raise HTTPException(422, "Check the expiry date. Use month and year, for example 12/30.")
+    exp_year = int(m.group(2)[-2:]) + 2000
+    today = datetime.now(timezone.utc)
+    if (exp_year, int(m.group(1))) < (today.year, today.month):
+        raise HTTPException(422, "This card has expired. Use a future expiry date.")
+    if len(cvc) not in (3, 4):
+        raise HTTPException(422, "Check the security code (3 or 4 digits).")
     country, brand = TEST_CARDS[pan]
     token = "tok_" + secrets.token_urlsafe(18)
     with SessionLocal() as db:
-        db.add(CardToken(token=token, last4=pan[-4:], brand=brand, exp_month=int(m.group(1)), exp_year=2000 + int(m.group(2)),
+        db.add(CardToken(token=token, last4=pan[-4:], brand=brand, exp_month=int(m.group(1)), exp_year=exp_year,
                          country=country, fingerprint=hmac_hex(FINGERPRINT_SECRET, pan.encode())))
         db.flush()
         encrypt_card(db, pan, token)
         db.commit()
     _cvc[token] = (cvc, now + 60)
-    return {"token": token, "last4": pan[-4:], "brand": brand, "exp": f"{m.group(1).zfill(2)}/{m.group(2)}"}
+    return {"token": token, "last4": pan[-4:], "brand": brand, "exp": f"{int(m.group(1)):02d}/{str(exp_year)[2:]}"}
 
 
 # ----------------------------------------------------------------- internal (HMAC-signed calls from spg-api)
@@ -303,7 +316,7 @@ async def revoke(version: str, request: Request):
         if k.status == "ACTIVE":
             do_rotate(db)  # data keys move to the new version first
         k = db.get(MasterKeyVersion, version)
-        k.status, k.revoked_at = "REVOKED", datetime.now(timezone.utc)
+        k.status, k.revoked_at = "REVOKED", utcnow()
         db.commit()
     return {"revoked": version}
 

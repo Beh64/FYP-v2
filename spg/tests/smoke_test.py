@@ -87,6 +87,15 @@ def merchant_call(method, path, body=None, key_id="pk_test_demostore", secret=DE
     return httpx.request(method, API + path, content=raw, headers=h, timeout=40)
 
 
+def new_merchant():
+    """Register a fresh merchant account (so the test never touches the demo merchants). Returns (client, business name)."""
+    c, name = browser(), f"Test Shop {secrets.token_hex(3)}"
+    info = c.post("/api/auth/register", json={"email": f"shop-{secrets.token_hex(3)}@example.com", "password": "Shop-passphrase-2026", "name": "Shop Owner",
+                                              "role": "MERCHANT", "business_name": name, "uen": "201912345K"}).json()
+    c.post("/api/auth/enrol/confirm", json={"code": totp(info["secret"])})
+    return c, name
+
+
 def new_payment(amount=1290, **kw):
     r = merchant_call("POST", "/v1/payments", {"amount_cents": amount, "order_ref": "T-" + secrets.token_hex(3), **kw})
     assert r.status_code == 201, r.text
@@ -354,10 +363,31 @@ admin = login("admin@spg.example")
 v = admin.post("/api/backoffice/audit/verify").json()
 check("audit chain verifies", v["ok"] and v["entries"] > 50, v)
 row = db_sql("select seq, detail from audit_events where seq=10")[0]
+try:
+    db_sql("update audit_events set detail='{\"tampered\":true}' where seq=10")
+    refused = False
+except Exception:
+    refused = True
+check("the database itself refuses to edit an audit row (append-only trigger)", refused)
+try:
+    db_sql("delete from audit_events where seq=10")
+    refused = False
+except Exception:
+    refused = True
+check("the database itself refuses to delete an audit row", refused)
+# an attacker with database ADMIN rights switches the trigger off; the hash chain still catches the edit
+if PG_URL.startswith("postgresql"):
+    db_sql("alter table audit_events disable trigger audit_no_change")
+else:
+    db_sql("drop trigger audit_no_update")
 db_sql("update audit_events set detail='{\"tampered\":true}' where seq=10")
 v = admin.post("/api/backoffice/audit/verify").json()
 check("editing one audit row is detected", not v["ok"] and v["broken_at"] == 10, v)
 db_sql("update audit_events set detail=? where seq=10", (row[1],))
+if PG_URL.startswith("postgresql"):
+    db_sql("alter table audit_events enable trigger audit_no_change")
+else:
+    db_sql("create trigger audit_no_update before update on audit_events begin select raise(abort, 'audit_events is append-only'); end")
 check("restored chain verifies again", admin.post("/api/backoffice/audit/verify").json()["ok"])
 check("analyst cannot use admin tools", analyst.get("/api/backoffice/keys").status_code == 403)
 check("key rotation needs MFA", admin.post("/api/backoffice/keys/rotate", json={"purpose": "RECEIPT_SIGNING", "mfa_code": "000000"}).status_code == 403)
@@ -382,7 +412,9 @@ check("payments still work after all rotations", pay(shopper, p, t).json()["stat
 kl = admin.get("/api/backoffice/keys").json()
 check("key list shows versions and statuses for all three keys", {k["purpose"] for k in kl} >= {"RECEIPT_SIGNING", "SERVICE_HMAC", "MASTER"})
 apps = admin.get("/api/backoffice/merchants").json()
-book = next(a for a in apps if a["name"].startswith("Book Corner"))
+_shop, _shop_name = new_merchant()
+apps = admin.get("/api/backoffice/merchants").json()
+book = next(a for a in apps if a["name"] == _shop_name)
 r = admin.post(f"/api/backoffice/merchants/{book['id']}/action", json={"action": "approve", "mfa_code": totp(SECRETS["admin@spg.example"])})
 check("admin approves a pending merchant (KYB)", r.status_code == 200 and r.json()["status"] == "ACTIVE")
 h = admin.get("/api/backoffice/health").json()
@@ -406,7 +438,7 @@ check("a half-signed-in session (password only) cannot use the portal", c.get("/
 bad = httpx.post(STORE + "/spg/webhook", content=b'{"type":"payment.succeeded","data":{"order_ref":"X","status":"SUCCEEDED"}}', headers={"SPG-Signature": f"t={int(time.time())},v1=" + "0" * 64})
 check("a webhook with a wrong signature is refused by the receiver", bad.status_code == 400)
 # another merchant cannot see or refund this merchant's payment
-book = login("owner@bookcorner.example", secret="MJQXGZJTGIQGC3TD")
+book, _ = new_merchant()  # a fresh, still PENDING merchant
 nk = book.post("/api/merchant/api-keys", json={"name": "Book", "mode": "SANDBOX"}).json()
 p, t = new_payment(1500)
 pay(shopper, p, t)
@@ -455,8 +487,11 @@ check("admin disables a user", admin2.post(f"/api/backoffice/users/{target['id']
 check("disabled user cannot sign in", browser().post("/api/auth/login", json={"email": em, "password": "Brand-new-passphrase-2"}).status_code == 401)
 dr = admin2.get("/api/backoffice/default-rules").json()["rules"]
 rule = next(x for x in dr if x["name"] == "New card")
+orig_points = rule["points"]
 r = admin2.post(f"/api/backoffice/default-rules/{rule['id']}", json={"value": rule["value"], "points": 12, "status": "ACTIVE", "mfa_code": totp(SECRETS["admin@spg.example"])})
 check("admin changes a default rule (MFA)", r.status_code == 200, r.text)
+r = admin2.post(f"/api/backoffice/default-rules/{rule['id']}", json={"value": rule["value"], "points": orig_points, "status": "ACTIVE", "mfa_code": totp(SECRETS["admin@spg.example"])})
+check("...and the test puts the rule back, so the demo scores stay as the README says", r.status_code == 200, r.text)
 
 
 section("Fixes from the partner review")
@@ -534,6 +569,25 @@ check("business name with markup is refused at registration", browser().post("/a
 check("bank page refuses a token with script characters", httpx.get(BANK + "/bank/qr/%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E").status_code == 404)
 bad = httpx.post(STORE + "/spg/webhook", content=json.dumps({"type": "<img src=x onerror=alert(1)>", "data": {"order_ref": "<script>alert(1)</script>", "status": "X"}}).encode(), headers={"SPG-Signature": "t=1,v1=00"})
 check("the store keeps hostile webhook text only as inert, shortened text", bad.status_code == 400)
+
+
+section("Fixes from the second review (time zones, QR token, expiry, logs)")
+p, t = new_payment(1300)
+check("payment 'created' time is correct whatever the computer's time zone", abs(p["created"] - time.time()) < 120, p["created"] - time.time())
+r = pay(shopper, p, t, method="QR", email=f"qrhash-{secrets.token_hex(3)}@example.com")
+_tok = r.json()["qr"]["url"].rsplit("/", 1)[1]
+check("the QR token is not stored in the database (only its hash)", db_sql("select count(*) from qr_tokens where id = ? or token_hash = ?", (_tok, _tok))[0][0] == 0)
+check("the stored hash is the SHA-256 of the token", db_sql("select count(*) from qr_tokens where token_hash = ?", (hashlib.sha256(_tok.encode()).hexdigest(),))[0][0] == 1)
+check("the bank page still opens with that token", httpx.get(BANK + f"/bank/qr/{_tok}").status_code == 200)
+for exp in ("1230", "12/30", "12 / 30", "12/2030", "122030"):
+    check(f"expiry typed as '{exp}' is accepted", httpx.post(VAULT + "/vault/tokens", json={"number": "4242424242424242", "exp": exp, "cvc": "123"}).status_code == 200)
+for exp, why in (("0120", "already expired"), ("1330", "month 13"), ("abc", "not a date")):
+    check(f"expiry '{exp}' is refused ({why})", httpx.post(VAULT + "/vault/tokens", json={"number": "4242424242424242", "exp": exp, "cvc": "123"}).status_code == 422)
+from spgcommon import logscrub  # noqa: E402
+check("logs hide card numbers", "4242" not in logscrub.scrub("charge 4242 4242 4242 4242 ok") and "[card number hidden]" in logscrub.scrub("pan=4111111111111111"))
+check("logs keep ordinary numbers", logscrub.scrub("order 1234567890123 total 12.90") == "order 1234567890123 total 12.90")
+check("logs hide card tokens, API secrets and one-time links", all(x not in logscrub.scrub(y) for x, y in [("tok_abcdefgh1234", "got tok_abcdefgh1234"), ("sk_test_abcdef123", "key sk_test_abcdef123"),
+      ("Tq3x9AAAA", "GET /bank/qr/Tq3x9AAAA HTTP/1.1"), ("1.kid.abcd", "GET /api/checkout/pay_1?t=1.kid.abcd 200")]))
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

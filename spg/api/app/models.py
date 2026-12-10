@@ -11,6 +11,11 @@ def now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def to_epoch(dt: datetime) -> int:
+    """Seconds since 1970 for one of our naive-UTC datetimes. (dt.timestamp() would read it as LOCAL time and be hours off.)"""
+    return int(dt.replace(tzinfo=timezone.utc).timestamp())
+
+
 def _t():  # timezone-aware timestamps stored as UTC
     return mapped_column(default=now)
 
@@ -221,8 +226,11 @@ class WebhookDelivery(Base):
 
 
 class QrToken(Base):
+    """A QR code. The database keeps only id and token_hash. The token in the QR link is rebuilt from the id with a server
+    secret (payments.qr_token_for), so a copy of the database cannot be used to open a live QR link."""
     __tablename__ = "qr_tokens"
-    token: Mapped[str] = mapped_column(String(60), primary_key=True)
+    id: Mapped[str] = mapped_column(String(30), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     payment_id: Mapped[str] = mapped_column(ForeignKey("payments.id"), index=True)
     expires_at: Mapped[datetime]
     state: Mapped[str] = mapped_column(String(10), default="OPEN")  # OPEN USED EXPIRED

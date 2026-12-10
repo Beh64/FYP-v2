@@ -4,13 +4,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, deps
+from spgcommon import logscrub
+from . import audit, config, deps
 from .db import Base, SessionLocal, engine
 from . import models  # noqa: F401  (register tables)
 from .routers import auth, backoffice, checkout, customer, merchant, merchant_api, public
 from .seed import seed
 
 Base.metadata.create_all(engine)
+audit.install_append_only(engine)
+logscrub.install()
 with SessionLocal() as _db:
     seed(_db)
 

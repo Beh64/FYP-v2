@@ -6,6 +6,7 @@ from email.message import EmailMessage
 import httpx
 from sqlalchemy import select
 
+from spgcommon import logscrub
 from . import config, payments
 from .db import SessionLocal
 from .models import Email, KeyVersion, WebhookDelivery, WebhookEndpoint, now
@@ -54,6 +55,7 @@ def deliver_webhooks(db):
 
 
 def main():
+    logscrub.install()
     while True:  # spg-api creates and seeds the tables; wait until it has finished
         try:
             with SessionLocal() as db:

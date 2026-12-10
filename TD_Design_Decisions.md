@@ -2,7 +2,7 @@
 
 FYP-26-S4-35 | Decision log v2 | 9 December 2026
 
-The new document is `Preliminary Technical Documentation /FYP-26-S4-35_Technical_Documentation_v2.docx`. It applies every decision below. The original v1.1 file is unchanged.
+The new document is `Preliminary Technical Documentation/FYP-26-S4-35_Technical_Documentation_v2.docx`. It applies every decision below. The original v1.1 file was removed from the branch and stays in the git history.
 
 **Rule used for every decision:** each element of the Technical Documentation (TD) must trace to a URS use case or non-functional requirement. Where the URS describes something at a high level, the TD adds detail. Where it cannot be traced, the item is cut or moved to Future work. The exception is QR payment, kept by team decision and anchored in URS 4.5.
 
@@ -114,3 +114,19 @@ Not tested: Docker Compose, Nginx config, Postgres (all runs used SQLite and the
 | `ps_` ids, 1 machine + 2 VMs, mobile screen | `pay_` ids; one host with an app VM and a vault VM (Compose profiles); mobile wireframe and responsive CSS | TD 6.1, 6.2, 8.5, `infra/`, `web/` |
 
 Assumption to confirm: "1 machine + 2 VMs" was read as one host running a VM for the app and a VM for the vault.
+
+## Second review fixes (December 2026)
+
+| Finding | Fix |
+|---|---|
+| Sign-in failed on computers not set to UTC | The authenticator code and the `created` time used `datetime.timestamp()` on a UTC value without a time zone, which reads it as local time. Now `time.time()` and `to_epoch()`. The smoke test runs with the clock set to Singapore and Los Angeles. |
+| Folder name ending in a space broke Windows checkout | Folder renamed to `Preliminary Technical Documentation`. |
+| QR token stored in plain text | `qr_tokens` keeps `id` and `token_hash`. The token in the link is rebuilt from the id with a server secret, so a copy of the database cannot open a QR link. |
+| `run_dev.sh` failed on Git Bash | No `PYTHONPATH` needed (the apps find `spgcommon` themselves), Windows-style paths for Python and SQLite, `python` instead of `python3` on Windows. Written for Git Bash, tested only on Linux. |
+| Expiry without a slash rejected | The card frame adds the slash while typing and the vault accepts `1230`, `12/30`, `12/2030`. Past dates and bad months get clear messages. |
+| Smoke test changed demo data | The test uses its own merchants and puts the "New card" rule back. |
+| TD claims controls the code lacks | Log scrubbing and an append-only audit table (database trigger) were built. Retention limits and the breach runbook are marked as planned. |
+| TLS, CI, Playwright shown as present | Marked as planned everywhere (1.2, 5.1, 5.2, 5.5, 6.1, 9.1, Figures 3, 4, 46). Browser checks were done by hand, so Playwright is planned. |
+| State machine missing cancel paths | Added from CREATED and PENDING_QR; figure enlarged. |
+| Class diagrams too small | Seven small diagrams, left to right, 7 to 12 pt text. The full list of functions is in Table 6.9. |
+| Figure 3 shows an untested 2-VM layout | Caption and figure now say it is a target deployment that has not been run. |

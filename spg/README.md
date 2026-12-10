@@ -12,7 +12,7 @@ spg/
   web/           React + TypeScript + Vite single-page app (checkout, portals, consoles, receipt verifier)
   common/        spgcommon: HMAC signing, sealing, key ring, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
-  tests/         smoke_test.py: plays every actor against a running stack (144 checks)
+  tests/         smoke_test.py: plays every actor against a running stack (162 checks)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
@@ -26,9 +26,13 @@ pip install -r infra/requirements-api.txt -r infra/requirements-vault.txt   # on
 (cd web && npm install && npm run build)           # the API serves web/dist
 ./run_dev.sh start                                  # api :8000, vault :8001, bank :8002, demo store :8003, worker
 ./run_dev.sh status
-python tests/smoke_test.py                          # optional: 144 end-to-end checks (needs pyotp and httpx)
+python tests/smoke_test.py                          # optional: 162 end-to-end checks (needs pyotp and httpx)
 ./run_dev.sh stop
 ```
+
+**Windows:** use Git Bash or WSL. In Git Bash use `python` (the script picks it for you), activate the virtual environment with `source .venv/Scripts/activate`, and use a Python from python.org. If `./run_dev.sh stop` leaves a port busy, close the Git Bash window. The script was written to work in Git Bash but I could only test it on Linux.
+
+**The smoke test and your demo data:** the test creates its own users, merchants and payments and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. For a clean slate run `./run_dev.sh stop && rm -rf .run` and start again. A TOTP code works once, so wait a moment between manual MFA actions if you test while the smoke test is running.
 
 Open <http://localhost:8003> (demo store), buy something, pay with `4242 4242 4242 4242`, any future expiry, any 3-digit code.
 Step-up codes and receipts are emailed: read them at <http://localhost:8000/dev/inbox>.
