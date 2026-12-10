@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, money } from '../api'
 import { CodeBoxes, Countdown, Err, Pill, usePoll } from '../ui'
+import { TEST_CARDS } from '../testCards'
 
 const FINAL = ['SUCCEEDED', 'FAILED', 'BLOCKED', 'EXPIRED', 'REFUNDED']
 
@@ -94,7 +95,11 @@ function PayForm({ co, base, t, onUpdate }: any) {
           <p className="small">The card box comes from spg-vault, a different origin. Your card number goes straight to the vault; this page and spg-api only receive a token.</p>
           <div className="frame"><iframe ref={frame} title="Card details" src={`${co.vault_url}/vault/fields?origin=${encodeURIComponent(location.origin)}`} /></div>
           {co.user?.role === 'CUSTOMER' && <div className="inline"><input id="sv" type="checkbox" checked={save} onChange={e => setSave(e.target.checked)} /><label htmlFor="sv">Save this card to my account</label></div>}
-          <p className="small">Sandbox: only published test cards work, for example 4242 4242 4242 4242 with any future expiry and any 3-digit code.</p>
+          <p className="small">Sandbox: only the published test cards below work. Use any future expiry (for example 12/30) and any 3-digit code (4 digits for American Express).</p>
+          <details className="small"><summary>Show the test cards</summary>
+            <table><thead><tr><th>Card number</th><th>Type</th><th>What happens</th></tr></thead>
+              <tbody>{TEST_CARDS.map(([n, ty, res]) => <tr key={n}><td className="mono" style={{ whiteSpace: 'nowrap', wordBreak: 'normal' }}>{n}</td><td>{ty}</td><td>{res}</td></tr>)}</tbody></table>
+          </details>
         </>)}
       </>) : (<p className="small">You will get a QR code. Scan it with your phone camera or open the simulated bank page. This is a simulated payment: no real money moves.</p>)}
       <Err e={error} />

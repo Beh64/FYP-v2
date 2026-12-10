@@ -125,7 +125,7 @@ def next_pan():
 def pay(shopper: httpx.Client, p, t, pan=None, email=None, method="CARD", country=None, ip=None, **extra):
     email = email or f"shopper-{secrets.token_hex(3)}@example.com"
     body = {"t": t, "email": email, "method": method, **extra}
-    if method == "CARD" and "saved_card_id" not in extra:
+    if method == "CARD" and "saved_card_id" not in extra and "card_token" not in extra:
         body["card_token"] = tokenise(pan or next_pan())
     h = {"X-Forwarded-For": ip or f"10.{secrets.randbelow(250)}.{secrets.randbelow(250)}.{secrets.randbelow(250) + 1}"}  # a different shopper IP each time
     if country:
@@ -209,6 +209,39 @@ r = pay(shopper, p, t, "4000000000000341")
 check("acquirer timeout -> UNKNOWN, shopper told not to pay again", r.json()["status"] == "UNKNOWN" and "not pay again" in r.json()["message"].lower(), r.text[:200])
 fin = wait_for(lambda: (lambda s: s if s["status"] != "UNKNOWN" else None)(status_of(shopper, p, t)), 45)
 check("worker reconciles UNKNOWN to the real result (SUCCEEDED)", bool(fin) and fin["status"] == "SUCCEEDED", fin and fin["status"])
+
+section("Every test card in the README table behaves as written")
+README_CARDS = {  # number: (brand, outcome, text the shopper sees on a decline)
+    "4242424242424242": ("Visa", "SUCCEEDED", ""), "4111111111111111": ("Visa", "SUCCEEDED", ""), "5555555555554444": ("Mastercard", "SUCCEEDED", ""),
+    "4000056655665556": ("Visa", "SUCCEEDED", ""), "5200828282828210": ("Mastercard", "SUCCEEDED", ""), "2223003122003222": ("Mastercard", "SUCCEEDED", ""),
+    "378282246310005": ("Amex", "SUCCEEDED", ""), "6011111111111117": ("Discover", "SUCCEEDED", ""), "3056930009020004": ("Diners", "SUCCEEDED", ""),
+    "4000000000000002": ("Visa", "FAILED", "declined"), "4000000000009995": ("Visa", "FAILED", "insufficient funds"), "4000000000009987": ("Visa", "FAILED", "lost or stolen"),
+}
+for pan, (brand, want, words) in README_CARDS.items():
+    label = f"{pan[:4]} ... {pan[-4:]}"
+    ip = f"10.{secrets.randbelow(250)}.{secrets.randbelow(250)}.{secrets.randbelow(250) + 1}"   # the vault limits tokenising per shopper IP
+    tk = httpx.post(VAULT + "/vault/tokens", headers={"X-Forwarded-For": ip}, json={"number": pan, "exp": "12/30", "cvc": "1234" if brand == "Amex" else "123"})
+    check(f"{label} is accepted by the vault and shown as {brand}", tk.status_code == 200 and tk.json()["brand"] == brand, tk.text[:100])
+    p, t = new_payment(1500)
+    resp = pay(shopper, p, t, card_token=tk.json()["token"], ip=ip)
+    mine = merchant_call("GET", f"/v1/payments/{p['id']}").json()   # the decline reason is for the merchant, not the shopper
+    check(f"paying with {label} ends {want}", mine["status"] == want and words in str(mine.get("failure_reason") or "").lower(),
+          f"{mine['status']} {mine.get('failure_reason')} {resp.text[:80]}")
+    if want == "FAILED":
+        check(f"the shopper is only told the payment was declined ({label})", "declined" in resp.json().get("message", "").lower() and "funds" not in resp.text.lower() and "stolen" not in resp.text.lower())
+
+import re  # noqa: E402
+_every = list(README_CARDS) + ["4000000000000101", "4000000000000341"]   # all 14 numbers the vault accepts
+_spaced = [re.sub(r"(.{4})", r"\1 ", n).strip() for n in _every]
+_readme = open(os.path.join(os.path.dirname(__file__), "..", "README.md"), encoding="utf-8").read()
+check("README lists every test card", all(c in _readme for c in _spaced), str([c for c in _spaced if c not in _readme]))
+_store = httpx.get(STORE + "/").text
+check("demo store page lists every test card and links to SPG", all(c in _store for c in _spaced) and "/login" in _store, str([c for c in _spaced if c not in _store]))
+_home = httpx.get(API + "/").text
+_js = "".join(httpx.get(API + a).text for a in re.findall(r'src="(/assets/[^"]+\.js)"', _home))
+check("checkout page bundle lists every test card", all(c in _js for c in _spaced), str([c for c in _spaced if c not in _js]))
+_vault_src = open(os.path.join(os.path.dirname(__file__), "..", "vault", "app", "main.py"), encoding="utf-8").read()
+check("no test card in the vault is missing from the lists above", set(re.findall(r'"(\d{15,16})": \(', _vault_src)) == set(_every))
 
 section("Fraud engine: step-up, hold, block")
 em = f"stepup-{secrets.token_hex(3)}@example.com"

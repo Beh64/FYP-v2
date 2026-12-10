@@ -140,3 +140,12 @@ Found by reading the container logs from the first Docker Compose run on a Mac.
 | Every request in `spg-api`, `spg-vault` and `acquirer-sim` printed `--- Logging error ---` (`not enough values to unpack`) | The log scrubber replaced `record.args` with an empty tuple, and uvicorn's access formatter reads five values from it. The scrubber now cleans the message and each argument and keeps the structure. `run_dev.sh` uses `--log-level warning`, so the smoke test never printed access lines. A new check formats an access record through uvicorn's formatter, and the stack was also run at the default log level (0 logging errors in 273 api lines). 163 checks. |
 | Nginx access log would hold the `?t=` checkout token and QR tokens | `nginx.conf` has its own `log_format` (no query string, `[hidden]` after `/bank/qr/` and `/api/qr/`), set in each `server` block so the image's default log is replaced. **Not run**: the syntax needs a real Nginx, so the Docker run on the Mac is the first test. |
 | Postgres log line `relation "key_versions" does not exist` | The worker polls before the API has created the tables. Harmless, left as is. |
+
+## Test cards and README (December 2026)
+
+| Problem | Fix |
+|---|---|
+| Only some test cards were named; the rest were "other published numbers" | All 14 cards the vault accepts are listed with type and result in the README, on the demo store page and in the checkout page ("Show the test cards"). |
+| Ports had to be remembered | README has a table of every address for both ways of running; the demo store page links to SPG, sign in and the email inbox. |
+| README steps not tried from a clean folder | Followed literally in a fresh copy with a new virtual environment: install, build, start, status, smoke test. |
+| Only 4 of the 14 cards were paid with in tests | The smoke test pays with every card and checks the outcome and the merchant-side decline reason. It also fails if the README, demo store page, checkout bundle and vault list differ. 194 checks. |

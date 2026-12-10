@@ -11,6 +11,21 @@ KEY_ID = os.getenv("SPG_KEY_ID", "pk_test_demostore")
 SECRET = os.getenv("SPG_SECRET", "sk_test_demo_secret_do_not_use_in_production")
 WEBHOOK_SECRET = os.getenv("SPG_WEBHOOK_SECRET", "whsec_demo_store_secret_do_not_use_in_production")
 STORE_URL = os.getenv("STORE_PUBLIC_URL", "http://localhost:8003")
+SPG_PUBLIC = os.getenv("SPG_PUBLIC_URL", "http://localhost:8000").rstrip("/")   # where a person opens SPG itself (8000 without Docker, 8080 with Docker)
+INBOX_URL = os.getenv("INBOX_URL", "http://localhost:8000/dev/inbox")           # step-up codes and receipts (Mailpit :8025 with Docker)
+# The published test cards the card vault accepts (spg/vault/app/main.py). Keep in step with README.md and web/src/pages/Checkout.tsx.
+TEST_CARDS = [
+    ("4242 4242 4242 4242", "Visa", "Approved"), ("4111 1111 1111 1111", "Visa", "Approved"),
+    ("5555 5555 5555 4444", "Mastercard", "Approved"), ("2223 0031 2200 3222", "Mastercard (2-series)", "Approved"),
+    ("5200 8282 8282 8210", "Mastercard debit", "Approved"), ("4000 0566 5566 5556", "Visa debit", "Approved"),
+    ("3782 8224 6310 005", "American Express", "Approved"), ("6011 1111 1111 1117", "Discover", "Approved"),
+    ("3056 9300 0902 0004", "Diners Club", "Approved"),
+    ("4000 0000 0000 0101", "Visa (issued in US)", "Approved, but card country US adds 20 risk points"),
+    ("4000 0000 0000 0002", "Visa", "Declined"),
+    ("4000 0000 0000 9995", "Visa (issued in US)", "Declined: insufficient funds"),
+    ("4000 0000 0000 9987", "Visa (issued in US)", "Declined: lost or stolen"),
+    ("4000 0000 0000 0341", "Visa (issued in US)", "Bank answers late: UNKNOWN first, then SUCCEEDED"),
+]
 PRODUCTS = {"beans": ("Coffee beans 250 g", "Single-origin, medium roast", 1290),
             "notebook": ("Barista notebook", "Recipes and tasting notes", 2400),
             "machine": ("Espresso machine", "15-bar pump, steam wand (a large order: expect extra checks)", 129900)}
@@ -111,6 +126,7 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 8px;
 .SUCCEEDED{background:#dcfce7}.HELD{background:#fef3c7}.FAILED,.BLOCKED{background:#fee2e2}.banner{background:#e0f2fe;border:1px solid #7dd3fc;border-radius:6px;padding:8px 12px;margin-bottom:14px}</style></head>
 <body><header><b>DEMO</b> Demo Coffee Store <span class="small" style="color:#d9c9b8;margin-left:auto">A merchant site that uses SPG. Not part of SPG.</span></header>
 <main>__BANNER__<div class="prods">__PRODUCTS__</div>
+__GUIDE__
 <div class="card" style="margin-top:14px"><h3>Merchant view: payments</h3><table id="orders"><tr><th>Order</th><th>Amount</th><th>Status</th><th></th></tr></table></div>
 <div class="card"><h3>Signed webhooks received</h3><table id="hooks"><tr><th>Event</th><th>Order</th><th>Signature</th></tr></table></div></main>
 <script>
@@ -130,4 +146,11 @@ def home(thanks: str = "", cancelled: str = ""):
                     for k, (n, d, a) in PRODUCTS.items())
     banner = f'<div class="banner">Back from checkout for order {html.escape(thanks)}. The status below comes from SPG.</div>' if thanks else ""
     banner += f'<div class="banner">Checkout cancelled for order {html.escape(cancelled)}.</div>' if cancelled else ""
-    return PAGE.replace("__PRODUCTS__", prods).replace("__BANNER__", banner)
+    rows = "".join(f"<tr><td><code>{n}</code></td><td>{b}</td><td>{o}</td></tr>" for n, b, o in TEST_CARDS)
+    guide = (f'<div class="card" style="margin-top:14px"><h3>Try it: test cards</h3><div class="small">At checkout use any of these with any future expiry (for example 12/30) and any 3-digit security code. '
+             f'Nothing here is a real card and no money moves. The Espresso machine (S$1,299) triggers the extra fraud checks.</div>'
+             f'<table style="margin-top:8px"><tr><th>Card number</th><th>Type</th><th>What happens</th></tr>{rows}</table>'
+             f'<div class="small" style="margin-top:10px">Open SPG itself: <a href="{html.escape(SPG_PUBLIC)}/" target="_blank">home page</a> &middot; '
+             f'<a href="{html.escape(SPG_PUBLIC)}/login" target="_blank">sign in</a> (demo accounts are in the README) &middot; '
+             f'<a href="{html.escape(INBOX_URL)}" target="_blank">email inbox</a> for verification codes and receipts</div></div>')
+    return PAGE.replace("__PRODUCTS__", prods).replace("__BANNER__", banner).replace("__GUIDE__", guide)

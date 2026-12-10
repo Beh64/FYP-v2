@@ -1,6 +1,6 @@
 # Testing the Docker Compose setup (and the 2-VM layout)
 
-These files were written but never run, because the machine they were written on cannot start containers. This guide is how to run them and what should happen. If something fails, copy the first error and the output of `docker compose logs <service>` and it can be fixed.
+The one-machine run (Part A) was checked by hand on macOS with Docker Desktop. The 2-VM layout (Part B) and the Nginx access-log change have not been run. This guide is how to run them and what should happen. All test cards are listed in the README and on the demo store page. If something fails, copy the first error and the output of `docker compose logs <service>` and it can be fixed.
 
 You need Docker with the Compose plugin (Docker Desktop on Windows or macOS is fine, or Docker Engine on Linux), and about 3 GB of free disk space. Stop the no-Docker stack first (`./run_dev.sh stop`), because both use ports 8001 to 8003.
 

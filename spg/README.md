@@ -12,44 +12,110 @@ spg/
   web/           React + TypeScript + Vite single-page app (checkout, portals, consoles, receipt verifier)
   common/        spgcommon: HMAC signing, sealing, key ring, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
-  tests/         smoke_test.py: plays every actor against a running stack (163 checks)
+  tests/         smoke_test.py: plays every actor against a running stack (194 checks)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
-## Run it without Docker (what was tested)
+## Quick start without Docker
 
-Needs Python 3.11+ and Node 20.19+ or 22.
+You need **Python 3.11 or newer** and **Node.js 20.19 or newer** (or 22). Nothing else. Databases are SQLite files in `spg/.run/`.
 
 ```bash
+git clone https://github.com/Beh64/FYP-v2.git
+cd FYP-v2
+git checkout td-v2-simplified-design        # until this branch is merged into main
 cd spg
-pip install -r infra/requirements-api.txt -r infra/requirements-vault.txt   # one environment is enough
-(cd web && npm install && npm run build)           # the API serves web/dist
-./run_dev.sh start                                  # api :8000, vault :8001, bank :8002, demo store :8003, worker
-./run_dev.sh status
-python tests/smoke_test.py                          # optional: 163 end-to-end checks (needs pyotp and httpx)
+
+python3 -m venv .venv                       # Windows (Git Bash): python -m venv .venv
+source .venv/bin/activate                   # Windows (Git Bash): source .venv/Scripts/activate
+pip install -r infra/requirements-api.txt -r infra/requirements-vault.txt
+
+(cd web && npm install && npm run build)    # builds the web app; spg-api serves it
+
+./run_dev.sh start                          # starts all five programs, takes a few seconds
+./run_dev.sh status                         # every line should say 200
+```
+
+Then open **<http://localhost:8003>** (the demo store) and follow "Your first payment" below. When you are done:
+
+```bash
 ./run_dev.sh stop
 ```
 
-**Windows:** use Git Bash or WSL. In Git Bash use `python` (the script picks it for you), activate the virtual environment with `source .venv/Scripts/activate`, and use a Python from python.org. If `./run_dev.sh stop` leaves a port busy, close the Git Bash window. The script was written to work in Git Bash but I could only test it on Linux.
+Come back later with `source .venv/bin/activate` and `./run_dev.sh start` from the `spg` folder (the `pip install` and `npm` steps are one-time). For a clean slate run `./run_dev.sh stop && rm -rf .run`, then start again.
 
-**The smoke test and your demo data:** the test creates its own users, merchants and payments and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. For a clean slate run `./run_dev.sh stop && rm -rf .run` and start again. A TOTP code works once, so wait a moment between manual MFA actions if you test while the smoke test is running.
+**Windows:** use Git Bash or WSL, and a Python from python.org. If `./run_dev.sh stop` leaves a port busy, close the Git Bash window. The script was written to work in Git Bash but was only tested on Linux.
 
-Open <http://localhost:8003> (demo store), buy something, pay with `4242 4242 4242 4242`, any future expiry, any 3-digit code.
-Step-up codes and receipts are emailed: read them at <http://localhost:8000/dev/inbox>.
+**If something does not start:** read `.run/api.log`, `.run/vault.log`, `.run/acquirer.log`, `.run/store.log` and `.run/worker.log`. The usual cause is a port already in use (8000 to 8003) or a Python older than 3.11.
+
+## Where everything is
+
+The ports differ between the two ways of running it. You do not need to memorise them: the demo store page has links to the others, and the checkout page lists the test cards.
+
+| What | Without Docker | With Docker Compose |
+|---|---|---|
+| **Demo store: start here** (a pretend shop that uses SPG) | <http://localhost:8003> | <http://localhost:8003> |
+| SPG app: home, sign in, checkout, portals, receipt verifier (`/verify`) | <http://localhost:8000> | <http://localhost:8080> |
+| Email inbox: verification codes and receipts | <http://localhost:8000/dev/inbox> | <http://localhost:8025> (Mailpit) |
+| Card box (the vault's iframe; the checkout page loads it for you) | :8001 | :8001 |
+| Simulated bank page (opens when you pay by QR) | :8002 | :8002 |
+
+## Your first payment (about 3 minutes)
+
+1. Open <http://localhost:8003> and press **Buy now** on *Coffee beans*.
+2. On the SPG checkout page enter any email, then a test card from the table below, for example `4242 4242 4242 4242`, expiry `12/30`, code `123`. The payment succeeds and you get a receipt. Back on the demo store the order shows SUCCEEDED and a signed webhook appears.
+3. Now buy the *Espresso machine* (S$1,299). The fraud engine asks for a verification code. Open the email inbox (table above), copy the 6-digit code and enter it.
+4. Try the other cards in the table (declined, insufficient funds, late bank answer) and the **Pay by QR** tab.
+5. Sign in at `/login` on the SPG app with one of the demo accounts below to see the shopper, merchant, analyst and administrator views.
+
+## Test cards
+
+Use any **future expiry** (for example `12/30`) and any **3-digit security code** (4 digits for American Express). No real money moves. The same list is on the demo store page and in the checkout page under "Show the test cards".
+
+| Card number | Type | What happens |
+|---|---|---|
+| 4242 4242 4242 4242 | Visa | Approved |
+| 4111 1111 1111 1111 | Visa | Approved |
+| 5555 5555 5555 4444 | Mastercard | Approved |
+| 2223 0031 2200 3222 | Mastercard (2-series) | Approved |
+| 5200 8282 8282 8210 | Mastercard debit | Approved |
+| 4000 0566 5566 5556 | Visa debit | Approved |
+| 3782 8224 6310 005 | American Express | Approved |
+| 6011 1111 1111 1117 | Discover | Approved |
+| 3056 9300 0902 0004 | Diners Club | Approved |
+| 4000 0000 0000 0101 | Visa (issued in US) | Approved, but the card country (US) differs from the shopper's IP country (SG): +20 risk points |
+| 4000 0000 0000 0002 | Visa | Declined |
+| 4000 0000 0000 9995 | Visa (issued in US) | Declined: insufficient funds |
+| 4000 0000 0000 9987 | Visa (issued in US) | Declined: lost or stolen |
+| 4000 0000 0000 0341 | Visa (issued in US) | The bank answers after SPG gave up: the payment shows UNKNOWN, then the worker finds the real result (SUCCEEDED) |
+
+Any other number is refused by the vault (sandbox allow-list). The shopper only sees "the payment was declined"; the reason (for example "Insufficient funds.") is shown to the merchant, in the merchant portal and in the merchant API.
 
 ## Run it with Docker Compose
 
 ```bash
-cd spg/infra && cp .env.example .env     # change the secrets
-docker compose up --build                # COMPOSE_PROFILES=app,vault in .env: everything on one machine
+cd spg/infra
+cp .env.example .env                     # change the secrets if you share the stack
+docker compose up --build                # first build takes several minutes; leave it running
 ```
 
-App <http://localhost:8080>, card frame origin :8001, bank page :8002, demo store <http://localhost:8003>, Mailpit inbox <http://localhost:8025>.
-Compose has two Postgres servers (spg_db for the app, vault_db for the vault), Redis (velocity counters, rate limits) and Mailpit.
+Then open <http://localhost:8003> and follow "Your first payment" above. The ports are in the table above. Compose runs two Postgres servers (spg_db for the app, vault_db for the vault), Redis (velocity counters, rate limits), Mailpit (the inbox) and Nginx. Stop it with `docker compose down` (keeps data) or `docker compose down -v` (deletes data; do this after changing a password in `.env`).
 
-**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, and see `infra/TESTING.md` for the exact steps (addresses, ports, and copying the sealed key ring file `service_hmac.json` from VM 1 to VM 2). Database passwords in `.env` are applied only when a Postgres volume is first created; after changing them run `docker compose down -v`.
+Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 8003.
 
-**Step-by-step checks for Compose, Nginx and the 2-VM layout are in `infra/TESTING.md`. They were written but not run in the sandbox where this was built** (no container runtime there). The application itself was tested on SQLite and on a real PostgreSQL 16 server (including two database users), but not inside containers.
+**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, and see `infra/TESTING.md` for the exact steps (addresses, ports, and copying the sealed key ring file `service_hmac.json` from VM 1 to VM 2).
+
+**What was checked.** The application was tested on SQLite and on a real PostgreSQL 16 server (including two database users) with `tests/smoke_test.py`. The one-machine Compose run was checked by hand on macOS with Docker Desktop (containers, Nginx, payment, webhook, step-up, rate limit). **Not run:** the 2-VM layout, and the Nginx access-log change made after that run. Step-by-step checks are in `infra/TESTING.md`.
+
+## Tests
+
+```bash
+./run_dev.sh start
+python tests/smoke_test.py          # 194 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
+./run_dev.sh stop
+```
+
+Run it only against the no-Docker stack. Behind Nginx every request would look like one shopper, and the test edits the database directly. The test creates its own users, merchants and payments, and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. Use `rm -rf .run` for a clean slate afterwards. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
 
 ## Demo accounts
 
@@ -63,20 +129,13 @@ Shared password for all: `SpgDemo#2026!`. Every account needs an authenticator c
 | Customer | alex@example.com | `NBSWY3DPFQQHO33S` | /customer |
 | Merchant (Book Corner, awaiting KYB) | owner@bookcorner.example | `MJQXGZJTGIQGC3TD` | /merchant |
 
+To get the current 6-digit code without a phone (the virtual environment from the quick start must be active):
+
+```bash
+python -c "import pyotp; print(pyotp.TOTP('KRSXG5CTMVRXEZLU').now())"     # use the key of the account you are signing in with
+```
+
 A TOTP code works once. Sensitive actions (live keys, rule activation, key rotation, KYB decisions, revealing a webhook secret) ask for a fresh code, so wait for the next 30-second code between them.
-
-## Test cards
-
-| Card number | Result |
-|---|---|
-| 4242 4242 4242 4242, 4111 1111 1111 1111, 5555 5555 5555 4444 and other published numbers | Approved (card country SG) |
-| 4000 0000 0000 0101 | Approved, card country US (differs from the shopper's IP country SG: +20 risk points) |
-| 4000 0000 0000 0002 | Declined |
-| 4000 0000 0000 9995 | Declined: insufficient funds |
-| 4000 0000 0000 9987 | Declined: lost or stolen |
-| 4000 0000 0000 0341 | Acquirer answers after SPG gave up: payment becomes UNKNOWN, then the worker finds the real result |
-
-Any other number is refused by the vault (sandbox allow-list).
 
 ## Try the fraud bands
 
@@ -107,4 +166,4 @@ All settings are environment variables; see `api/app/config.py`, `infra/.env.exa
 
 ## Known limits
 
-Sandbox only. The Compose files, Nginx and TLS are untested here; unit tests, a CI pipeline and HTTPS certificates are planned, not built. No real acquirer, no PCI audit, no passkeys, no machine-learning fraud model (rules only), single-region and single-instance design, IP country is fixed to SG unless `TRUST_COUNTRY_HEADER=1` and a proxy sets `X-Client-Country`. Docker Compose files are untested.
+Sandbox only. TLS is not set up, the 2-VM layout has not been run; unit tests, a CI pipeline and HTTPS certificates are planned, not built. No real acquirer, no PCI audit, no passkeys, no machine-learning fraud model (rules only), single-region and single-instance design, IP country is fixed to SG unless `TRUST_COUNTRY_HEADER=1` and a proxy sets `X-Client-Country`.

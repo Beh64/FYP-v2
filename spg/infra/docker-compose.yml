@@ -1,4 +1,4 @@
-# Not run inside the sandbox where this was written (no container runtime was available). See ../README.md.
+# One-machine run checked on macOS (Docker Desktop). The 2-VM layout and the Nginx access-log change have not been run. See ../README.md.
 # One host, two VMs (see the physical architecture figure in the TD):
 #   VM 1 "app":   profile app    nginx, spg-api, spg-worker, postgres (spg_db), redis, mailpit, demo-store, acquirer-sim
 #   VM 2 "vault": profile vault  spg-vault, vault-postgres (vault_db)
@@ -130,6 +130,8 @@ services:
       SPG_SECRET: ${DEMO_KEY_SECRET:-sk_test_demo_secret_do_not_use_in_production}
       SPG_WEBHOOK_SECRET: ${DEMO_WEBHOOK_SECRET:-whsec_demo_store_secret_do_not_use_in_production}
       STORE_PUBLIC_URL: http://localhost:8003
+      SPG_PUBLIC_URL: http://localhost:8080    # links shown on the store page
+      INBOX_URL: http://localhost:8025
     ports: ["8003:8003"]
     networks: [internal]
 
