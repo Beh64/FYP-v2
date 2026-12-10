@@ -16,6 +16,8 @@ spg/
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
+The **Preliminary User Manual** (`Preliminary User Manual/` in the repository root) describes every screen with screenshots. This README is the short version.
+
 ## Quick start without Docker
 
 You need **Python 3.11 or newer** and **Node.js 20.19 or newer** (or 22). Nothing else. Databases are SQLite files in `spg/.run/`.
