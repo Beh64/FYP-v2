@@ -47,9 +47,9 @@ docker compose up --build                # COMPOSE_PROFILES=app,vault in .env: e
 App <http://localhost:8080>, card frame origin :8001, bank page :8002, demo store <http://localhost:8003>, Mailpit inbox <http://localhost:8025>.
 Compose has two Postgres servers (spg_db for the app, vault_db for the vault), Redis (velocity counters, rate limits) and Mailpit.
 
-**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, set `VAULT_HOST` (VM 1) and `ACQUIRER_HOST` (VM 2) to the other machine's address, and copy the sealed key ring file `service_hmac.json` from VM 1 to VM 2. Database passwords in `.env` are applied only when a Postgres volume is first created; after changing them run `docker compose down -v`.
+**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, and see `infra/TESTING.md` for the exact steps (addresses, ports, and copying the sealed key ring file `service_hmac.json` from VM 1 to VM 2). Database passwords in `.env` are applied only when a Postgres volume is first created; after changing them run `docker compose down -v`.
 
-**Compose, Nginx and the Dockerfiles were written but not run in the sandbox where this was built** (no container runtime there). The application itself was tested on SQLite and on a real PostgreSQL 16 server (including two database users), but not inside containers.
+**Step-by-step checks for Compose, Nginx and the 2-VM layout are in `infra/TESTING.md`. They were written but not run in the sandbox where this was built** (no container runtime there). The application itself was tested on SQLite and on a real PostgreSQL 16 server (including two database users), but not inside containers.
 
 ## Demo accounts
 

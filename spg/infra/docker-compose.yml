@@ -3,9 +3,9 @@
 #   VM 1 "app":   profile app    nginx, spg-api, spg-worker, postgres (spg_db), redis, mailpit, demo-store, acquirer-sim
 #   VM 2 "vault": profile vault  spg-vault, vault-postgres (vault_db)
 # Everything on one machine:  COMPOSE_PROFILES=app,vault docker compose up --build   (the default in .env.example)
-# Two VMs: run the app profile on VM 1 and the vault profile on VM 2, set VAULT_HOST on VM 1 to the address of VM 2
-# (and ACQUIRER_HOST on VM 2 to the address of VM 1), and copy the sealed key ring file (volume "secrets",
-# file service_hmac.json) from VM 1 to VM 2.
+# Two VMs: see "One host, two VMs" in ../README.md. In short: VM 1 gets COMPOSE_PROFILES=app, VAULT_HOST=<VM 2 address>,
+# VAULT_PORT=8101. VM 2 gets COMPOSE_PROFILES=vault, ACQUIRER_HOST=<VM 1 address>, ACQUIRER_PORT=8102, the same
+# SEALING_SECRET, and a copy of the sealed key ring file (volume "secrets", file service_hmac.json) from VM 1.
 name: spg
 x-secrets: &secrets
   SEALING_SECRET: ${SEALING_SECRET:-dev-sealing-secret-change-me}
@@ -14,7 +14,7 @@ x-api-env: &api-env
   <<: *secrets
   DATABASE_URL: postgresql+psycopg://spg_app:${SPG_DB_PASSWORD:-spg_app_pw_change_me}@postgres:5432/spg_db
   REDIS_URL: redis://redis:6379/0
-  VAULT_INTERNAL_URL: http://${VAULT_HOST:-spg-vault}:8001
+  VAULT_INTERNAL_URL: http://${VAULT_HOST:-spg-vault}:${VAULT_PORT:-8001}
   ACQUIRER_INTERNAL_URL: http://acquirer-sim:8002
   PUBLIC_URL: http://localhost:8080
   VAULT_PUBLIC_URL: http://localhost:8001
@@ -36,6 +36,7 @@ services:
     environment:
       API_HOST: spg-api
       VAULT_HOST: ${VAULT_HOST:-spg-vault}
+      VAULT_PORT: ${VAULT_PORT:-8001}
       ACQUIRER_HOST: acquirer-sim
     depends_on: [spg-api, acquirer-sim]
     networks: [edge, internal]
@@ -65,12 +66,12 @@ services:
     environment:
       <<: *secrets
       VAULT_DATABASE_URL: postgresql+psycopg://vault_app:${VAULT_DB_PASSWORD:-vault_app_pw_change_me}@vault-postgres:5432/vault_db
-      ACQUIRER_URL: http://${ACQUIRER_HOST:-acquirer-sim}:8002
+      ACQUIRER_URL: http://${ACQUIRER_HOST:-acquirer-sim}:${ACQUIRER_PORT:-8002}
       ALLOWED_PARENT_ORIGINS: http://localhost:8080
       FINGERPRINT_SECRET: ${FINGERPRINT_SECRET:-dev-fingerprint-secret}
       TRUST_PROXY: "1"
     volumes: ["secrets:/run/spg-secrets"]
-    ports: ["8101:8001"]   # reached by VM 1 when the vault runs on its own VM; on one machine only Docker uses it
+    ports: ["8101:8001"]   # VM 1 reaches the vault here when it runs on its own VM (VAULT_PORT=8101). Allow only VM 1 in the firewall
     depends_on:
       vault-postgres: { condition: service_healthy }
     networks: [internal]
@@ -78,6 +79,7 @@ services:
   acquirer-sim:
     profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.acquirer }
+    ports: ["8102:8002"]   # VM 2 reaches the acquirer here (ACQUIRER_PORT=8102). Calls are HMAC-signed; allow only VM 2 in the firewall
     environment:
       <<: *secrets
       API_INTERNAL_URL: http://spg-api:8000
