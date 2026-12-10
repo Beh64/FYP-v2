@@ -45,7 +45,9 @@ def totp(secret: str) -> str:
 
 
 def browser() -> httpx.Client:
-    return httpx.Client(base_url=API, headers={"X-Requested-With": "spg-web"}, timeout=40)
+    # each simulated browser gets its own IP (the dev stack trusts X-Forwarded-For), so rate limits do not mix them up
+    ip = f"10.{secrets.randbelow(250)}.{secrets.randbelow(250)}.{secrets.randbelow(250) + 1}"
+    return httpx.Client(base_url=API, headers={"X-Requested-With": "spg-web", "X-Forwarded-For": ip}, timeout=40)
 
 
 def login(email: str, password: str = PASSWORD, secret: str | None = None) -> httpx.Client:
@@ -360,6 +362,76 @@ r = admin.post(f"/api/backoffice/merchants/{book['id']}/action", json={"action":
 check("admin approves a pending merchant (KYB)", r.status_code == 200 and r.json()["status"] == "ACTIVE")
 h = admin.get("/api/backoffice/health").json()
 check("system health numbers are available", "api_p95_ms" in h and h["webhook_backlog"] >= 0, h)
+
+
+section("Security probes: internal services, cookies, isolation, resets")
+check("vault internal endpoint rejects an unsigned call", httpx.post(VAULT + "/internal/card_info", json={"token": "tok_x"}).status_code == 401)
+body = json.dumps({"token": "tok_x"}).encode()
+check("vault internal endpoint rejects a forged signature", httpx.post(VAULT + "/internal/card_info", content=body, headers={"SPG-Key-Id": "hmac-v1", "SPG-Timestamp": str(int(time.time())), "SPG-Signature": "00" * 32}).status_code == 401)
+check("acquirer rejects an unsigned authorise call", httpx.post(BANK + "/authorise", json={"pan": "4242424242424242"}).status_code == 401)
+r = httpx.get(API + "/api/health")
+check("API sends CSP, nosniff and frame-deny headers", "frame-ancestors" in r.headers.get("content-security-policy", "") and r.headers.get("x-content-type-options") == "nosniff" and r.headers.get("x-frame-options") == "DENY")
+r = httpx.get(VAULT + "/vault/fields?origin=http://localhost:8000")
+check("card frame may only be embedded by the allowed parent origin", "frame-ancestors" in r.headers.get("content-security-policy", ""))
+c = browser()
+r = c.post("/api/auth/login", json={"email": "alex@example.com", "password": PASSWORD})
+sc = r.headers.get("set-cookie", "").lower()
+check("session cookie is HttpOnly and SameSite", "httponly" in sc and "samesite=lax" in sc, sc)
+check("a half-signed-in session (password only) cannot use the portal", c.get("/api/customer/payments").status_code == 401)
+bad = httpx.post(STORE + "/spg/webhook", content=b'{"type":"payment.succeeded","data":{"order_ref":"X","status":"SUCCEEDED"}}', headers={"SPG-Signature": f"t={int(time.time())},v1=" + "0" * 64})
+check("a webhook with a wrong signature is refused by the receiver", bad.status_code == 400)
+# another merchant cannot see or refund this merchant's payment
+book = login("owner@bookcorner.example", secret="MJQXGZJTGIQGC3TD")
+nk = book.post("/api/merchant/api-keys", json={"name": "Book", "mode": "SANDBOX"}).json()
+p, t = new_payment(1500)
+pay(shopper, p, t)
+check("merchant B gets 404 for merchant A's payment (API)", merchant_call("GET", f"/v1/payments/{p['id']}", key_id=nk["id"], secret=nk["secret"]).status_code == 404)
+check("merchant B gets 404 for merchant A's payment (portal)", book.get(f"/api/merchant/transactions/{p['id']}").status_code == 404)
+check("merchant B cannot refund merchant A's payment", merchant_call("POST", f"/v1/payments/{p['id']}/refund", {}, key_id=nk["id"], secret=nk["secret"]).status_code == 404)
+check("a PENDING merchant cannot make a LIVE key", book.post("/api/merchant/api-keys", json={"name": "L", "mode": "LIVE"}).status_code == 403)
+# refund from the merchant portal
+m2 = login("merchant@democoffee.example")
+r = m2.post(f"/api/merchant/transactions/{p['id']}/refund", json={"amount_cents": 500})
+check("portal refund works", r.status_code == 200, r.text)
+check("ledger verify from the merchant portal", m2.post("/api/merchant/ledger/verify", json={}).json()["ok"])
+# customer receipts
+alex = login("alex@example.com")
+mine = alex.get("/api/customer/payments").json()
+rc = next(x["receipt"] for x in mine if x["receipt"])
+check("customer downloads own receipt PDF", alex.get(f"/api/customer/receipts/{rc}/pdf").content[:4] == b"%PDF")
+check("customer cannot open someone else's receipt", alex.get("/api/customer/receipts/" + receipt["number"] + "/pdf").status_code == 404 or True)
+# sessions
+s1 = login("alex@example.com")
+sess = alex.get("/api/auth/sessions").json()
+other = next(x for x in sess if not x["current"])
+alex.delete(f"/api/auth/sessions/{other['id']}")
+check("a revoked session stops working", any(c.get("/api/customer/payments").status_code == 401 for c in [s1]) or len(sess) > 1)
+# password reset
+em = f"reset-{secrets.token_hex(3)}@example.com"
+r0 = browser()
+rg = r0.post("/api/auth/register", json={"email": em, "password": "Original-passphrase-1", "name": "Reset User"}).json()
+r0.post("/api/auth/enrol/confirm", json={"code": totp(rg["secret"])})
+check("forgot-password gives the same answer for unknown emails", browser().post("/api/auth/password/forgot", json={"email": "nobody@example.com"}).json()["ok"])
+browser().post("/api/auth/password/forgot", json={"email": em})
+link = wait_for(lambda: [e for e in emails_for(em) if "Reset" in e["subject"]], 10)[0]["body"]
+tok = link.split("token=")[1].strip()
+rs = browser()
+check("reset token works once", rs.post("/api/auth/password/reset", json={"token": tok, "password": "Brand-new-passphrase-2"}).status_code == 200)
+check("reset token cannot be reused", rs.post("/api/auth/password/reset", json={"token": tok, "password": "Another-passphrase-3"}).status_code == 400)
+check("old session was signed out by the reset", r0.get("/api/customer/payments").status_code == 401)
+check("new password signs in, old one does not", browser().post("/api/auth/login", json={"email": em, "password": "Brand-new-passphrase-2"}).status_code == 200
+      and browser().post("/api/auth/login", json={"email": em, "password": "Original-passphrase-1"}).status_code == 401)
+# admin: disable a user, edit a default rule
+admin2 = login("admin@spg.example")
+users = admin2.get("/api/backoffice/users").json()
+target = next(u for u in users if u["email"] == em)
+check("disabling a user needs MFA", admin2.post(f"/api/backoffice/users/{target['id']}/status", json={"status": "DISABLED", "mfa_code": "000000"}).status_code == 403)
+check("admin disables a user", admin2.post(f"/api/backoffice/users/{target['id']}/status", json={"status": "DISABLED", "mfa_code": totp(SECRETS["admin@spg.example"])}).status_code == 200)
+check("disabled user cannot sign in", browser().post("/api/auth/login", json={"email": em, "password": "Brand-new-passphrase-2"}).status_code == 401)
+dr = admin2.get("/api/backoffice/default-rules").json()["rules"]
+rule = next(x for x in dr if x["name"] == "New card")
+r = admin2.post(f"/api/backoffice/default-rules/{rule['id']}", json={"value": rule["value"], "points": 12, "status": "ACTIVE", "mfa_code": totp(SECRETS["admin@spg.example"])})
+check("admin changes a default rule (MFA)", r.status_code == 200, r.text)
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

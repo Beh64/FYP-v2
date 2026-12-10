@@ -1,7 +1,7 @@
 import ipaddress, os, socket
 from urllib.parse import urlparse
 
-ALLOW_PRIVATE = os.getenv("ALLOW_PRIVATE_WEBHOOKS", "1") == "1"  # set to 0 in production so merchants cannot aim webhooks at internal hosts
+ALLOW_PRIVATE = os.getenv("ALLOW_PRIVATE_WEBHOOKS", "0") == "1"  # off by default: merchants cannot aim webhooks at internal hosts. The dev script and compose turn it on for the demo store
 
 
 def url_ok(url: str) -> tuple[bool, str]:

@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from spgcommon.crypto import b64, check_signature, ec_verify, hmac_hex, seal, sha256_hex, sign_body, unseal
+from spgcommon.crypto import b64, ec_verify, hmac_hex, sha256_hex, sign_body, unseal
 from . import audit, config, fraud, keys, security, vaultclient
 from .models import (Merchant, Payment, PaymentEvent, QrToken, Receipt, Refund, ReviewCase, SavedCard, User, WebhookDelivery,
                      WebhookEndpoint, now)
@@ -330,7 +330,7 @@ def qr_callback(db: Session, payload: dict, signature: str):
         raise HTTPException(401, "bad signature")
     if abs(time.time() - int(payload.get("ts", 0))) > 300:
         raise HTTPException(400, "callback is too old")
-    t = db.get(QrToken, payload.get("token", ""))
+    t = db.get(QrToken, payload.get("token", ""), with_for_update=True)
     if not t or t.state != "OPEN" or t.expires_at < now():
         raise HTTPException(409, "The QR code is used, expired or unknown.")
     p = db.get(Payment, t.payment_id)
@@ -359,6 +359,7 @@ def qr_info(db: Session, token: str) -> dict | None:
 
 # ------------------------------------------------------------------ refunds
 def refund(db: Session, p: Payment, amount: int | None, actor: str) -> Refund:
+    db.refresh(p, with_for_update=True)  # lock the payment row so two refunds cannot both pass the amount check
     if p.status != "SUCCEEDED":
         raise HTTPException(409, "Only a successful payment can be refunded.")
     amount = amount or (p.amount_cents - p.refunded_cents)

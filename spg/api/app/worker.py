@@ -1,5 +1,5 @@
 """spg-worker: same code as spg-api, a different job. Polls the database for work: emails, webhook retries, stuck payments."""
-import json, smtplib, time
+import smtplib, time
 from datetime import timedelta
 from email.message import EmailMessage
 

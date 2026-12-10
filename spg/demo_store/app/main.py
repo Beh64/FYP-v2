@@ -4,7 +4,7 @@ import hashlib, hmac, json, os, secrets, sqlite3, time
 
 import httpx
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 SPG_API = os.getenv("SPG_API_URL", "http://127.0.0.1:8000")
 KEY_ID = os.getenv("SPG_KEY_ID", "pk_test_demostore")

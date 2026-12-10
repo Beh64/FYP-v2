@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from spgcommon.crypto import sha256_hex
-from .. import audit, config, kv, payments, security
+from .. import audit, config, kv, security
 from ..db import get_db
 from ..models import KybApplication, Merchant, PasswordReset, User, UserSession, now
 from ..security import Auth, client_ip, new_id

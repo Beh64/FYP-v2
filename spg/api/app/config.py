@@ -19,7 +19,7 @@ SECURE_COOKIES = env("SECURE_COOKIES", "0") == "1"
 SMTP_HOST = env("SMTP_HOST")
 SMTP_PORT = int(env("SMTP_PORT", "1025"))
 MAIL_FROM = env("MAIL_FROM", "no-reply@spg.example")
-DEV_INBOX = env("DEV_INBOX", "1") == "1"        # /dev/inbox page that lists outgoing emails
+DEV_INBOX = env("DEV_INBOX", "0") == "1"        # /api/dev/emails lists outgoing emails to anyone: demo only, off by default
 TRUST_COUNTRY_HEADER = env("TRUST_COUNTRY_HEADER", "0") == "1"  # lets tests simulate a shopper's country
 TRUST_PROXY = env("TRUST_PROXY", "0") == "1"      # believe X-Forwarded-For (only behind nginx, which sets it)
 SEED_DEMO = env("SEED_DEMO", "1") == "1"
@@ -31,3 +31,8 @@ QR_SECONDS = int(env("QR_SECONDS", "300"))
 RECONCILE_AFTER = int(env("RECONCILE_AFTER", "20"))
 WEBHOOK_DELAY_SCALE = float(env("WEBHOOK_DELAY_SCALE", "1"))    # 1 = delays of 1 min, 5 min, 30 min, 2 h, 6 h
 WEBHOOK_DELAYS = [60, 300, 1800, 7200, 21600]
+
+
+# Production guard: with secure cookies on (HTTPS), refuse to start on the built-in demo secrets.
+if SECURE_COOKIES and (SEALING_SECRET.startswith("dev-") or DEMO_KEY_SECRET.startswith("sk_test_demo")) and SEED_DEMO:
+    raise RuntimeError("Set SEALING_SECRET to a long random value and SEED_DEMO=0 before running with SECURE_COOKIES=1.")

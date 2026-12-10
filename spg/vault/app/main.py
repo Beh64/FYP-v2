@@ -7,11 +7,11 @@ import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.keywrap import aes_key_wrap, aes_key_unwrap
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse
 from sqlalchemy import ForeignKey, LargeBinary, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-from spgcommon.crypto import Keyring, b64, ec_verify, hmac_hex, internal_headers, seal, unb64, unseal, verify_internal
+from spgcommon.crypto import Keyring, ec_verify, hmac_hex, internal_headers, seal, unseal, verify_internal
 
 DATABASE_URL = os.getenv("VAULT_DATABASE_URL", "sqlite:///./data/vault.db")
 SEALING_SECRET = os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me")
@@ -80,6 +80,7 @@ TEST_CARDS = {
     "378282246310005": ("SG", "Amex"), "6011111111111117": ("SG", "Discover"), "3056930009020004": ("SG", "Diners"),
 }
 _cvc: dict[str, tuple[str, float]] = {}   # CVC kept in memory only, 60 s
+TRUST_PROXY = os.getenv("TRUST_PROXY", "0") == "1"
 _lock = threading.Lock()
 _acq_pub: dict[str, str] = {}
 
@@ -151,8 +152,11 @@ _rate: dict[str, list[float]] = {}
 
 @app.post("/vault/tokens")
 async def create_token(request: Request):
-    ip = request.client.host if request.client else "?"
+    fwd = request.headers.get("x-forwarded-for") if TRUST_PROXY else None
+    ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "?")
     now = time.time()
+    for t in [t for t, (_, exp) in _cvc.items() if exp < now]:  # forget expired security codes
+        _cvc.pop(t, None)
     hits = [t for t in _rate.get(ip, []) if now - t < 60]
     if len(hits) >= 30:
         raise HTTPException(429, "too many attempts")
@@ -224,7 +228,9 @@ async def authorise(request: Request):
         pan = decrypt_card(db, d["token"])
         c = db.get(CardToken, d["token"])
         exp = f"{c.exp_month:02d}/{str(c.exp_year)[2:]}"
-    cvc = _cvc.pop(d["token"], ("000", 0))[0]
+    cvc, exp = _cvc.pop(d["token"], ("000", 0))
+    if exp < time.time():
+        cvc = "000"  # the security code is gone after 60 s (saved cards and held payments are sandbox-only here)
     payload = {"pan": pan, "exp": exp, "cvc": cvc, "amount_cents": d["amount_cents"], "currency": d["currency"],
                "payment_ref": d["payment_ref"], "nonce": d["nonce"]}
     del pan

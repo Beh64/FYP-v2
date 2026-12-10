@@ -12,7 +12,8 @@ PY="${PYTHON:-python3}"
 
 start_one() {  # name dir command...
   name=$1; dir=$2; shift 2
-  ( cd "$dir" && nohup "$@" > "$ROOT/.run/$name.log" 2>&1 & echo $! > "$ROOT/.run/$name.pid" )
+  ( cd "$dir" && exec nohup "$@" > "$ROOT/.run/$name.log" 2>&1 ) &   # exec: the saved pid is the service itself
+  echo $! > "$ROOT/.run/$name.pid"
 }
 
 case "${1:-start}" in
@@ -22,7 +23,7 @@ case "${1:-start}" in
     ACQUIRER_DATABASE_URL="sqlite:///$ROOT/.run/acquirer.sqlite" API_INTERNAL_URL=http://127.0.0.1:8000 \
       ACQUIRER_TIMEOUT_SLEEP="${ACQUIRER_TIMEOUT_SLEEP:-8}" \
       start_one acquirer acquirer_sim $PY -m uvicorn app.main:app --port 8002 --log-level warning
-    export TRUST_PROXY=1 DATABASE_URL="sqlite:///$ROOT/.run/spg_db.sqlite" WEBHOOK_DELAY_SCALE="${WEBHOOK_DELAY_SCALE:-0.05}" RECONCILE_AFTER="${RECONCILE_AFTER:-5}"
+    export TRUST_PROXY=1 DEV_INBOX=1 ALLOW_PRIVATE_WEBHOOKS=1 DATABASE_URL="sqlite:///$ROOT/.run/spg_db.sqlite" WEBHOOK_DELAY_SCALE="${WEBHOOK_DELAY_SCALE:-0.05}" RECONCILE_AFTER="${RECONCILE_AFTER:-5}"
     start_one api api $PY -m uvicorn app.main:app --port 8000 --log-level warning
     start_one worker api $PY -m app.worker
     SPG_API_URL=http://127.0.0.1:8000 SPG_KEY_ID=pk_test_demostore SPG_SECRET="$DEMO_KEY_SECRET" \
@@ -30,7 +31,12 @@ case "${1:-start}" in
       start_one store demo_store $PY -m uvicorn app.main:app --port 8003 --log-level warning
     echo "started: api :8000  vault :8001  acquirer :8002  demo store :8003  (logs in .run/)" ;;
   stop)
-    for f in .run/*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; rm -f "$f"; done
+    for f in .run/*.pid; do
+      [ -f "$f" ] || continue
+      pid=$(cat "$f"); kill "$pid" 2>/dev/null
+      for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done   # wait for it to exit and free its port
+      kill -9 "$pid" 2>/dev/null; rm -f "$f"
+    done
     echo stopped ;;
   status)
     curl -s -o /dev/null -w "api: %{http_code}\n" http://127.0.0.1:8000/api/health || echo "api: down"

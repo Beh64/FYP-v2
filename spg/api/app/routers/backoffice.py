@@ -1,5 +1,4 @@
 """Back office API: fraud analyst review console and administrator tools."""
-import json
 from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -9,7 +8,7 @@ from sqlalchemy.orm import Session
 from .. import audit, deps, fraud, keys, payments, security
 from ..db import get_db
 from ..models import (AuditEvent, FraudRule, KybApplication, Merchant, Payment, ReviewCase, RiskAssessment, User, WebhookDelivery, now)
-from ..security import Auth, new_id
+from ..security import Auth
 
 router = APIRouter(prefix="/api/backoffice", tags=["backoffice"])
 STAFF = Auth("ANALYST", "ADMIN")

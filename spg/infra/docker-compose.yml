@@ -14,6 +14,7 @@ x-api-env: &api-env
   BANK_PUBLIC_URL: http://localhost:8002
   SMTP_HOST: mailpit
   TRUST_PROXY: "1"
+  DEV_INBOX: "0"                  # Mailpit (port 8025) is the inbox in Docker
   ALLOW_PRIVATE_WEBHOOKS: "1"     # the demo store lives on the private Docker network; set 0 in production
   DEMO_KEY_SECRET: ${DEMO_KEY_SECRET:-sk_test_demo_secret_do_not_use_in_production}
   DEMO_WEBHOOK_SECRET: ${DEMO_WEBHOOK_SECRET:-whsec_demo_store_secret_do_not_use_in_production}
@@ -52,6 +53,7 @@ services:
       ACQUIRER_URL: http://acquirer-sim:8002
       ALLOWED_PARENT_ORIGINS: http://localhost:8080
       FINGERPRINT_SECRET: ${FINGERPRINT_SECRET:-dev-fingerprint-secret}
+      TRUST_PROXY: "1"
     volumes: ["secrets:/run/spg-secrets"]
     depends_on:
       postgres: { condition: service_healthy }

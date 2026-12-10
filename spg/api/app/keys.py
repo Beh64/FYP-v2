@@ -1,5 +1,4 @@
 """KeyManager: versioned keys for receipt signing (Ed25519), service HMAC (keyring file) and the vault master key."""
-import secrets
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from sqlalchemy import select

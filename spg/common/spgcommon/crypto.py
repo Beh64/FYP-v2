@@ -61,7 +61,7 @@ class Keyring:
         self._cache, self._mtime = [], 0.0
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         if not os.path.exists(path):
-            self.rotate()
+            self._create_first()
 
     def _load(self):
         m = os.path.getmtime(self.path)
@@ -113,8 +113,22 @@ class Keyring:
                                  "sealed": seal(self.secret, secrets.token_bytes(32))})
             self._write(versions)
 
+    def _create_first(self):
+        """Several services start at the same moment and all want the first key file. Exactly one of them wins:
+        each writes its own temporary file, then hard-links it into place, which fails if the file already exists."""
+        tmp = f"{self.path}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+        first = [{"id": "hmac-v1", "status": "ACTIVE", "created_at": int(time.time()), "sealed": seal(self.secret, secrets.token_bytes(32))}]
+        with open(tmp, "w") as f:
+            json.dump({"versions": first}, f)
+        try:
+            os.link(tmp, self.path)
+        except FileExistsError:
+            pass  # another service created it first; use theirs
+        finally:
+            os.remove(tmp)
+
     def _write(self, versions):
-        tmp = self.path + ".tmp"
+        tmp = f"{self.path}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
         with open(tmp, "w") as f:
             json.dump({"versions": versions}, f)
         os.replace(tmp, self.path)

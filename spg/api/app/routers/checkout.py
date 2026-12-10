@@ -1,5 +1,5 @@
 """Hosted checkout: everything the shopper's browser calls. The signed checkout token (t) proves the link came from the merchant's server."""
-import json, time
+import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -13,8 +13,8 @@ from ..security import client_ip, optional_user
 router = APIRouter(prefix="/api", tags=["checkout"])
 
 
-def load(db: Session, pid: str, t: str) -> Payment:
-    p = db.get(Payment, pid)
+def load(db: Session, pid: str, t: str, lock: bool = False) -> Payment:
+    p = db.get(Payment, pid, with_for_update=lock)  # lock=True: SELECT ... FOR UPDATE, so two clicks cannot both pay
     if not p:
         raise HTTPException(404, "Payment not found.")
     payments.check_checkout_token(p, t)
@@ -68,7 +68,7 @@ class Pay(BaseModel):
 
 @router.post("/checkout/{pid}/pay")
 def pay(pid: str, body: Pay, request: Request, db: Session = Depends(get_db), user: User | None = Depends(optional_user)):
-    p = load(db, pid, body.t)
+    p = load(db, pid, body.t, lock=True)
     if not kv.hit(f"rl:pay:{client_ip(request)}", 30, 600):
         raise HTTPException(429, "Too many attempts. Please wait a few minutes.")
     if body.method not in ("CARD", "QR"):
@@ -95,21 +95,21 @@ class Code(BaseModel):
 
 @router.post("/checkout/{pid}/stepup")
 def stepup(pid: str, body: Code, request: Request, db: Session = Depends(get_db), user: User | None = Depends(optional_user)):
-    p = load(db, pid, body.t)
+    p = load(db, pid, body.t, lock=True)
     payments.verify_stepup(db, p, body.code, user)
     return view(db, p, user)
 
 
 @router.post("/checkout/{pid}/stepup/resend")
 def stepup_resend(pid: str, body: Code, db: Session = Depends(get_db), user: User | None = Depends(optional_user)):
-    p = load(db, pid, body.t)
+    p = load(db, pid, body.t, lock=True)
     payments.resend_stepup(db, p, user)
     return view(db, p, user)
 
 
 @router.post("/checkout/{pid}/qr/refresh")
 def qr_refresh(pid: str, body: Code, db: Session = Depends(get_db), user: User | None = Depends(optional_user)):
-    p = load(db, pid, body.t)
+    p = load(db, pid, body.t, lock=True)
     if p.status != "PENDING_QR":
         raise HTTPException(409, "There is no QR code to refresh.")
     payments.create_qr(db, p)
@@ -119,7 +119,7 @@ def qr_refresh(pid: str, body: Code, db: Session = Depends(get_db), user: User |
 
 @router.post("/checkout/{pid}/cancel")
 def cancel(pid: str, body: Code, db: Session = Depends(get_db), user: User | None = Depends(optional_user)):
-    p = load(db, pid, body.t)
+    p = load(db, pid, body.t, lock=True)
     if p.status in ("CREATED", "PENDING_STEPUP", "PENDING_QR"):
         payments.transition(db, p, "EXPIRED", "shopper", "cancelled")
         db.commit()

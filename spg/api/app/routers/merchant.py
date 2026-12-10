@@ -8,9 +8,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from spgcommon.crypto import seal, sha256_hex, unseal
-from .. import audit, config, deps, fraud, payments, security
+from .. import audit, config, deps, fraud, payments
 from ..db import get_db
-from ..models import (ApiKey, FraudRule, Merchant, MfaFactor, Payment, PaymentEvent, Refund, RiskAssessment, User, WebhookDelivery,
+from ..models import (ApiKey, FraudRule, Merchant, Payment, PaymentEvent, Refund, RiskAssessment, User, WebhookDelivery,
                       WebhookEndpoint, now)
 from ..security import Auth, new_id
 from ..webhooks import url_ok
