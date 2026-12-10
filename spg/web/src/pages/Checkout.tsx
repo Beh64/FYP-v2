@@ -165,10 +165,23 @@ function QrPanel({ co, base, t, onUpdate }: any) {
   )
 }
 
+// Drawn as SVG so the icon looks the same on every device (font glyphs are missing on some systems)
+function OutcomeIcon({ kind }: { kind: 'ok' | 'no' | 'wait' }) {
+  const c = kind === 'ok' ? '#166534' : kind === 'no' ? '#9b1c1c' : '#b45309'
+  return (
+    <svg width="46" height="46" viewBox="0 0 46 46" role="img" aria-label={kind === 'ok' ? 'success' : kind === 'no' ? 'failed' : 'waiting'} style={{ flex: 'none' }}>
+      <circle cx="23" cy="23" r="20" fill="none" stroke={c} strokeWidth="3" />
+      {kind === 'ok' && <path d="M13 24l7 7 13-14" fill="none" stroke={c} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />}
+      {kind === 'no' && <path d="M15 15l16 16M31 15L15 31" fill="none" stroke={c} strokeWidth="4" strokeLinecap="round" />}
+      {kind === 'wait' && <path d="M23 12v12l8 5" fill="none" stroke={c} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />}
+    </svg>
+  )
+}
+
 function Outcome({ co, base, t }: any) {
   const nav = useNavigate()
   const ok = co.status === 'SUCCEEDED' || co.status === 'REFUNDED'
-  const icon = ok ? <div className="check">&#10004;</div> : co.status === 'HELD' || co.status === 'UNKNOWN' ? <div className="cross" style={{ color: '#b45309' }}>&#9203;</div> : <div className="cross" style={{ color: '#9b1c1c' }}>&#10007;</div>
+  const icon = <OutcomeIcon kind={ok ? 'ok' : co.status === 'HELD' || co.status === 'UNKNOWN' ? 'wait' : 'no'} />
   const back = co.return_url ? co.return_url : null
   return (<>
     <div className="card">

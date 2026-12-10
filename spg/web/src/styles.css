@@ -8,7 +8,7 @@ a{color:var(--brand2)}h1,h2,h3{margin:0 0 8px}h2{font-size:22px}h3{font-size:16p
 .shell{display:flex;min-height:calc(100vh - 54px)}.side{width:210px;background:#fff;border-right:1px solid var(--line);padding:12px 0;flex:none}
 .side a{display:block;padding:9px 20px;color:var(--ink);text-decoration:none;font-size:14px}.side a.on{background:#e5e7eb;font-weight:700}
 .content{flex:1;padding:22px 26px;min-width:0;max-width:1200px}.narrow{max-width:720px;margin:26px auto;padding:0 14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin-bottom:14px;overflow-x:auto}
 .row{display:flex;gap:14px;flex-wrap:wrap}.row>.card{flex:1;min-width:260px}.between{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .kpis{display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap}.kpi{flex:1;min-width:130px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 14px}
 .kpi .k{font-size:13px;color:var(--mute)}.kpi .v{font-size:24px;font-weight:700}

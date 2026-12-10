@@ -70,7 +70,7 @@ function Overview() {
       <div className="kpi"><div className="k">Security score</div><div className="v">{k.security_score} / 100</div></div>
     </div>
     <div className="row">
-      <div className="card" style={{ flex: 2 }}><h3>Recent transactions</h3>
+      <div className="card" style={{ flex: 2, minWidth: 480 }}><h3>Recent transactions</h3>
         <table><thead><tr><th>Time</th><th>ID</th><th>Amount</th><th>Card</th><th>Risk</th><th>Status</th></tr></thead>
           <tbody>{data.recent.map((p: any) => <tr key={p.id} className="click" onClick={() => setOpen(p.id)}><td>{when(p.time)}</td><td>{p.id}</td><td>{money(p.amount_cents)}</td><td>{p.card_label}</td><td>{p.risk ?? '–'}</td><td><Pill s={p.status} /></td></tr>)}</tbody></table>
         <p className="small">Click a row to see the reasons behind its risk score.</p>
