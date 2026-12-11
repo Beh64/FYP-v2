@@ -41,7 +41,7 @@ app = FastAPI(title="demo-store")
 def spg(method: str, path: str, body: dict | None = None, idem: str | None = None):
     raw = json.dumps(body).encode() if body is not None else b""
     ts = str(int(time.time()))
-    key = hashlib.sha256(SECRET.encode()).hexdigest().encode()  # the HMAC key is SHA-256(secret), as in the SPG docs
+    key = SECRET.encode()  # the HMAC key is the API secret itself, as in the SPG docs
     signed = ts.encode() + b"." + method.encode() + b"." + path.encode() + b"." + raw  # timestamp . METHOD . path . body
     sig = hmac.new(key, signed, hashlib.sha256).hexdigest()
     headers = {"SPG-Key": KEY_ID, "SPG-Timestamp": ts, "SPG-Signature": sig, "Content-Type": "application/json"}

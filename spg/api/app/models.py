@@ -95,7 +95,7 @@ class ApiKey(Base):
     merchant_id: Mapped[str] = mapped_column(ForeignKey("merchants.id"), index=True)
     name: Mapped[str] = mapped_column(String(80))
     mode: Mapped[str] = mapped_column(String(8))  # SANDBOX LIVE
-    secret_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 of the secret; the HMAC key is that hash
+    secret_sealed: Mapped[str] = mapped_column(Text)  # the secret, encrypted with the sealing secret (AES-256-GCM); it is the HMAC key
     status: Mapped[str] = mapped_column(String(8), default="ACTIVE")
     created_at: Mapped[datetime] = _t()
     last_used_at: Mapped[datetime | None] = mapped_column(nullable=True)

@@ -12,7 +12,7 @@ spg/
   web/           React + TypeScript + Vite single-page app (checkout, portals, consoles, receipt verifier)
   common/        spgcommon: HMAC request signing, sealing, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
-  tests/         smoke_test.py: plays every actor against a running stack (247 checks)
+  tests/         smoke_test.py: plays every actor against a running stack (271 checks)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
@@ -113,7 +113,7 @@ Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 800
 
 ```bash
 ./run_dev.sh start
-python tests/smoke_test.py          # 247 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
+python tests/smoke_test.py          # 271 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
 ./run_dev.sh stop
 ```
 
@@ -154,7 +154,7 @@ The shopper never sees scores or reasons. Merchants and analysts do. A card that
 
 ## How the main pieces behave
 
-- **Merchant API.** `POST /v1/payments` with headers `SPG-Key` (key id), `SPG-Timestamp`, `SPG-Signature` = HMAC-SHA256(key, `timestamp.METHOD.path-with-query.body`) where key = SHA-256(secret) as hex; 5-minute window; an exact copy of a signed POST is refused; optional `Idempotency-Key`. SPG stores only the hash (note: the hash is the HMAC key, so protect spg_db). See `demo_store/app/main.py` for a complete client.
+- **Merchant API.** `POST /v1/payments` with headers `SPG-Key` (key id), `SPG-Timestamp`, `SPG-Signature` = HMAC-SHA256(secret, `timestamp.METHOD.path-with-query.body`) as hex; 5-minute window; an exact copy of a signed POST is refused; optional `Idempotency-Key`. SPG stores the secret encrypted with the sealing secret, so a copy of spg_db alone cannot sign requests. See `demo_store/app/main.py` for a complete client.
 - **Webhooks.** Header `SPG-Signature: t=<ts>,v1=<hmac>`. Retries after 1 min, 5 min, 30 min, 2 h and 6 h (`WEBHOOK_DELAY_SCALE` shortens them for demos).
 - **Card data.** Only spg-vault sees a card number. The browser sends it from an iframe on the vault origin; spg-api gets a token. Each card has its own data key, wrapped by a versioned master key (RFC 3394). The master key is sealed with `VAULT_SEALING_SECRET`, which only the vault host needs (the app host has `SEALING_SECRET` instead). The CVC lives in memory for 60 seconds.
 - **Internal calls** from spg-api to spg-vault are HMAC-SHA256-signed with one service key (`SERVICE_KEY`, a deployment secret that spg-api, spg-worker and spg-vault share; the same key signs the checkout link). The signature covers the timestamp, a random nonce, the method, the path and the body; the vault refuses anything older than 5 minutes, a signature made for another path, and an exact copy of a request it has already seen. To change the key, set a new value on both VMs and restart. The vault never gets the app's `SEALING_SECRET`.
@@ -185,5 +185,5 @@ Sandbox only. What is not built, and what a reader should know:
   - The audit chain proves edits and deletions, but someone with full database control could rewrite the whole chain. Production would copy the latest hash to a separate store.
   - Registration reports that an email address is already in use, because authenticator setup starts straight away.
   - spg-worker runs as **one** copy. Its jobs (emails, webhook retries, reconciliation) are not claimed row by row, so two workers would send some things twice. spg-api can run as several copies once `REDIS_URL` is set.
-  - Replayed internal calls are remembered in the memory of the vault and the acquirer, which is why each runs as one process.
+  - Replayed internal calls are remembered in the memory of the vault and the acquirer, which is why each runs as one process. After a restart the list is empty, so a process also refuses anything signed before it started (the sender signs again). spg-api uses Redis for this when `REDIS_URL` is set; without Redis it keeps the list in memory with the same rule, so run one copy.
 - **Production settings** also need real secrets, HTTPS (`SECURE_COOKIES=1`), `SEED_DEMO=0`.

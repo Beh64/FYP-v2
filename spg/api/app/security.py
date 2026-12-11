@@ -6,8 +6,9 @@ import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from spgcommon.crypto import seal, sha256_hex, unseal
 from . import config
@@ -68,8 +69,11 @@ def check_totp(db: Session, factor: MfaFactor, code: str) -> bool:
     for off in (-1, 0, 1):
         step = now_ts // 30 + off
         if secrets.compare_digest(t.at(step * 30), code) and step > factor.last_step:
-            factor.last_step = step  # a code works once
-            return True
+            # A code works once. One conditional UPDATE: of two requests with the same code, only one changes the row.
+            won = db.execute(update(MfaFactor).where(MfaFactor.id == factor.id, MfaFactor.last_step < step)
+                             .values(last_step=step).execution_options(synchronize_session=False)).rowcount == 1
+            set_committed_value(factor, "last_step", step)  # keep the loaded object in step without writing again
+            return won
     return False
 
 
@@ -85,10 +89,13 @@ def new_recovery_codes(db: Session, user: User) -> list[str]:
 def use_recovery_code(db: Session, user: User, code: str) -> bool:
     h = sha256_hex((code or "").strip().lower())
     f = db.scalars(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.type == "RECOVERY", MfaFactor.secret == h, MfaFactor.used == False)).first()  # noqa
-    if f:
-        f.used = True
-        return True
-    return False
+    if not f:
+        return False
+    # Same idea: only the request whose UPDATE changes the row may use the code.
+    won = db.execute(update(MfaFactor).where(MfaFactor.id == f.id, MfaFactor.used == False)  # noqa: E712
+                     .values(used=True).execution_options(synchronize_session=False)).rowcount == 1
+    set_committed_value(f, "used", True)
+    return won
 
 
 def check_mfa(db: Session, user: User, code: str) -> bool:

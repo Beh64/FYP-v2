@@ -76,7 +76,7 @@ def login(email: str, password: str = PASSWORD, secret: str | None = None) -> ht
 def merchant_call(method, path, body=None, key_id="pk_test_demostore", secret=DEMO_SECRET, idem=None, ts=None, tamper=False, sign_path=None, headers_override=None):
     raw = json.dumps(body).encode() if body is not None else b""
     ts = str(ts or int(time.time()))
-    key = hashlib.sha256(secret.encode()).hexdigest().encode()
+    key = secret.encode()
     signed = ts.encode() + b"." + method.encode() + b"." + (sign_path or path).encode() + b"." + (raw + b"x" if tamper else raw)
     sig = hmac.new(key, signed, hashlib.sha256).hexdigest()
     h = {"SPG-Key": key_id, "SPG-Timestamp": ts, "SPG-Signature": sig, "Content-Type": "application/json"}
@@ -851,6 +851,113 @@ httpx.post(BANK + f"/bank/qr/{tok}/decide", json={"approve": True})
 wait_for(lambda: status_of(shopper, p, t)["status"] == "SUCCEEDED", 20)
 check("a S$499.99 refund needs no code", mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={"amount_cents": 49999}).status_code == 200)
 check("one more cent, bringing the total to S$500, needs a code", mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={"amount_cents": 1}).status_code == 403)
+
+# --- QR refunds go to the simulated bank, which keeps its own record of what it paid
+def acq_sql(q):
+    with sqlite3.connect(os.path.join(os.path.dirname(__file__), "..", ".run", "acquirer.sqlite")) as cn:
+        return cn.execute(q).fetchall()
+
+
+check("the bank recorded the QR refund", acq_sql(f"select refunded_cents from auth where payment_ref = '{p['id']}'") == [(49999,)])
+acq_sql(f"delete from auth where payment_ref = '{p['id']}'")  # the bank now has no record of this payment
+r = mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={"amount_cents": 1, "mfa_code": totp(SECRETS["merchant@democoffee.example"])})
+check("a QR refund the bank does not confirm is not recorded as refunded", r.status_code == 502
+      and db_sql("select refunded_cents from payments where id = ?", (p["id"],))[0][0] == 49999
+      and db_sql("select status from refunds where payment_id = ? order by created_at desc", (p["id"],))[0][0] == "FAILED")
+
+section("Fixes from the colleague review: API secret, one-time codes, idempotency, replay after restart, JSON, rate limits")
+# --- the stored API secret is not a signing credential
+_stored = db_sql("select secret_sealed from api_keys where id = ?", ("pk_test_demostore",))[0][0]
+check("the API secret is stored encrypted, not as the secret or its hash",
+      DEMO_SECRET not in _stored and hashlib.sha256(DEMO_SECRET.encode()).hexdigest() not in _stored)
+_ts = str(int(time.time()))
+_raw = json.dumps({"amount_cents": 1000}).encode()
+for _name, _key in [("the stored value", _stored.encode()), ("the SHA-256 of the secret (the old scheme)", hashlib.sha256(DEMO_SECRET.encode()).hexdigest().encode())]:
+    _sig = hmac.new(_key, _ts.encode() + b".POST./v1/payments." + _raw, hashlib.sha256).hexdigest()
+    check(f"a request signed with {_name} is refused", httpx.post(API + "/v1/payments", content=_raw, headers={
+        "SPG-Key": "pk_test_demostore", "SPG-Timestamp": _ts, "SPG-Signature": _sig, "Content-Type": "application/json"}).status_code == 401)
+check("a request signed with the secret itself works", merchant_call("POST", "/v1/payments", {"amount_cents": 1000}).status_code == 201)
+
+# --- a one-time code used by two requests at the same moment works for only one of them
+_u = browser()
+_email = f"race-{secrets.token_hex(3)}@example.com"
+_sec = _u.post("/api/auth/register", json={"accept_privacy": True, "email": _email, "password": "A-long-passphrase-2026", "name": "Race User"}).json()["secret"]
+_codes = _u.post("/api/auth/enrol/confirm", json={"code": totp(_sec)}).json()["recovery_codes"]
+
+
+def _same_code_twice(body):
+    cs = [browser(), browser()]
+    for c in cs:
+        c.post("/api/auth/login", json={"email": _email, "password": "A-long-passphrase-2026"})
+    out, gate = [0, 0], threading.Barrier(2)
+
+    def go(i):
+        gate.wait()
+        out[i] = cs[i].post("/api/auth/login/mfa", json=body).status_code
+    th = [threading.Thread(target=go, args=(i,)) for i in range(2)]
+    [t.start() for t in th]
+    [t.join() for t in th]
+    return sorted(out)
+
+
+for _round in range(2):
+    check(f"same authenticator code sent twice at once: one sign-in only (round {_round + 1})", _same_code_twice({"code": totp(_sec)}) == [200, 401])
+    check(f"same recovery code sent twice at once: one sign-in only (round {_round + 1})", _same_code_twice({"recovery_code": _codes[_round]}) == [200, 401])
+
+# --- the same Idempotency-Key sent several times at once creates one payment and no server error
+_idem, _ref = "race-" + secrets.token_hex(4), "IDEM-" + secrets.token_hex(3)
+_res, _gate = [None] * 5, threading.Barrier(5)
+
+
+def _create(i):
+    _gate.wait()
+    # each retry is signed again (an exact copy would be refused as a replay), so give each its own timestamp
+    _res[i] = merchant_call("POST", "/v1/payments", {"amount_cents": 1500, "order_ref": _ref}, idem=_idem, ts=int(time.time()) - i)
+
+
+_th = [threading.Thread(target=_create, args=(i,)) for i in range(5)]
+[t.start() for t in _th]
+[t.join() for t in _th]
+_codes_seen = [r.status_code for r in _res]
+check("concurrent requests with one Idempotency-Key: no server error", all(c in (201, 409) for c in _codes_seen) and 201 in _codes_seen, str(_codes_seen))
+check("... and they all name the same payment", len({r.json()["id"] for r in _res if r.status_code == 201}) == 1)
+check("... and only one payment exists", db_sql("select count(*) from payments where order_ref = ?", (_ref,))[0][0] == 1)
+check("an over-long Idempotency-Key is refused, not a server error", merchant_call("POST", "/v1/payments", {"amount_cents": 1000}, idem="k" * 200).status_code == 422)
+
+# --- the replay list is in memory, so a restarted process refuses anything signed before it started
+import spgcommon.crypto as _C  # noqa: E402
+_h = {k.lower(): v for k, v in _C.signed_headers("svc", b"k", "POST", "/internal/x", b"{}").items()}
+_saved = _C.PROCESS_START
+_C.PROCESS_START = int(_h["spg-timestamp"]) + 1  # as if the process restarted one second after the request was signed
+check("after a restart, a request signed before it is refused", not _C.verify_signed(lambda k: b"k", _h, "POST", "/internal/x", b"{}"))
+_C.PROCESS_START = _saved
+check("... while a request signed after the start is accepted", _C.verify_signed(lambda k: b"k", _h, "POST", "/internal/x", b"{}"))
+
+# --- bodies that are not JSON objects get 400 or 422, never 500
+for _body in [b"[1, 2]", b"null", b'"text"']:
+    _s = str(int(time.time()))
+    _sig = hmac.new(DEMO_SECRET.encode(), _s.encode() + b".POST./v1/payments." + _body, hashlib.sha256).hexdigest()
+    check(f"merchant API body {_body.decode()} -> 422", httpx.post(API + "/v1/payments", content=_body, headers={
+        "SPG-Key": "pk_test_demostore", "SPG-Timestamp": _s, "SPG-Signature": _sig, "Content-Type": "application/json"}).status_code == 422)
+for _body in [b"{not json", b"[1]", b"null"]:
+    check(f"card frame body {_body.decode()} -> 400", httpx.post(VAULT + "/vault/tokens", content=_body, headers={"Content-Type": "application/json"}).status_code == 400)
+check("bank page with broken JSON -> 400", httpx.post(BANK + "/bank/qr/" + "a" * 20 + "/decide", content=b"{x", headers={"Content-Type": "application/json"}).status_code == 400)
+
+# --- a rate limit holds when many requests arrive at the same moment (limit: 5 password resets per hour per address)
+_ip = f"10.250.{secrets.randbelow(250)}.{secrets.randbelow(250) + 1}"
+_rl, _gate = [0] * 12, threading.Barrier(12)
+
+
+def _forgot(i):
+    _gate.wait()
+    _rl[i] = httpx.post(API + "/api/auth/password/forgot", json={"email": f"nobody{i}@example.com"},
+                        headers={"X-Requested-With": "spg-web", "X-Forwarded-For": _ip}, timeout=40).status_code
+
+
+_th = [threading.Thread(target=_forgot, args=(i,)) for i in range(12)]
+[t.start() for t in _th]
+[t.join() for t in _th]
+check("12 requests at once against a limit of 5: exactly 5 pass", sum(1 for c in _rl if c != 429) == 5, str(sorted(_rl)))
 
 # --- sign out everywhere (last, because it ends the other alex sessions used above)
 a1, a2 = login("alex@example.com"), login("alex@example.com")

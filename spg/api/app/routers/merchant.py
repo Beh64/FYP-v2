@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from spgcommon.crypto import seal, sha256_hex, unseal
+from spgcommon.crypto import seal, unseal
 from .. import audit, config, deps, fraud, payments
 from ..db import get_db
 from ..models import (ApiKey, FraudRule, Merchant, Payment, PaymentEvent, Refund, RiskAssessment, User, WebhookDelivery,
@@ -128,7 +128,7 @@ class MfaBody(BaseModel):
 def make_key(db: Session, m: Merchant, name: str, mode: str) -> tuple[ApiKey, str]:
     prefix = "pk_live_" if mode == "LIVE" else "pk_test_"
     secret = ("sk_live_" if mode == "LIVE" else "sk_test_") + secrets.token_urlsafe(30)
-    k = ApiKey(id=prefix + secrets.token_hex(6), merchant_id=m.id, name=name[:80] or "API key", mode=mode, secret_hash=sha256_hex(secret))
+    k = ApiKey(id=prefix + secrets.token_hex(6), merchant_id=m.id, name=name[:80] or "API key", mode=mode, secret_sealed=seal(config.SEALING_SECRET, secret.encode()))
     db.add(k)
     return k, secret
 
@@ -152,7 +152,7 @@ def create_key(body: KeyBody, db: Session = Depends(get_db), user: User = Depend
     k, secret = make_key(db, m, body.name, body.mode)
     audit.record(db, f"user:{user.id}", "apikey.created", k.id, {"mode": body.mode})
     db.commit()
-    return {"id": k.id, "secret": secret, "note": "Store the secret now. SPG keeps only a hash and cannot show it again."}
+    return {"id": k.id, "secret": secret, "note": "Store the secret now. SPG keeps it encrypted and cannot show it again."}
 
 
 @router.post("/api-keys/{kid}/revoke")

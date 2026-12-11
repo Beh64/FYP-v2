@@ -16,7 +16,7 @@ from sqlalchemy import ForeignKey, LargeBinary, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from spgcommon import logscrub
-from spgcommon.crypto import SERVICE_KID, PinnedKey, ec_verify, hmac_hex, seal, service_key, signed_headers, unseal, verify_signed
+from spgcommon.crypto import SERVICE_KID, PinnedKey, ec_verify, hmac_hex, json_object, seal, service_key, signed_headers, unseal, verify_signed
 
 DATABASE_URL = os.getenv("VAULT_DATABASE_URL", "sqlite:///./data/vault.db")
 # Seals the vault's master keys. Only the vault host has this value, so a break-in on the app host does not unlock the card database.
@@ -172,7 +172,9 @@ async def create_token(request: Request):
     if len(hits) >= 30:
         raise HTTPException(429, "too many attempts")
     _rate[ip] = hits + [now]
-    body = await request.json()
+    body = json_object(await request.body())
+    if body is None:
+        raise HTTPException(400, "Body must be a JSON object.")
     pan = re.sub(r"\D", "", str(body.get("number", "")))
     # accepts 12/30, 12 / 30, 12/2030, 1230 and 122030
     m = re.match(r"^(\d{1,2})\s*/?\s*(\d{2}|\d{4})$", str(body.get("exp", "")).strip())
@@ -204,7 +206,10 @@ async def internal(request: Request) -> dict:
     raw = await request.body()
     if not verify_signed(lambda kid: SERVICE_KEY if kid == SERVICE_KID else None, request.headers, request.method, request.url.path, raw):
         raise HTTPException(401, "bad internal signature")
-    return json.loads(raw or b"{}")
+    body = json_object(raw)
+    if body is None:
+        raise HTTPException(400, "Body must be a JSON object.")
+    return body
 
 
 @app.post("/internal/card_info")

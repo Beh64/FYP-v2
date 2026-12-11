@@ -76,6 +76,16 @@ def signed_headers(kid: str, key: bytes, method: str, path: str, body: bytes) ->
 
 _seen: dict[str, float] = {}
 _seen_lock = threading.Lock()
+# The list of seen signatures is kept in memory and is empty after a restart. So a process also refuses every request
+# signed before it started: a request captured before a restart cannot be replayed after it. The sender simply signs again.
+PROCESS_START = int(time.time())
+
+
+def signed_after_start(ts) -> bool:
+    try:
+        return int(ts) >= PROCESS_START
+    except (TypeError, ValueError):
+        return False
 
 
 def first_use(signature: str, window: int = WINDOW) -> bool:
@@ -96,7 +106,7 @@ def verify_signed(get_key, headers, method: str, path: str, body: bytes) -> bool
     key = get_key(headers.get("spg-key-id", ""))
     sig, nonce = headers.get("spg-signature", ""), headers.get("spg-nonce", "")
     return bool(key and len(nonce) >= 16) and check_signature(key, headers.get("spg-timestamp", ""), request_message(nonce, method, path, body), sig) \
-        and first_use(sig)
+        and signed_after_start(headers.get("spg-timestamp")) and first_use(sig)
 
 
 
@@ -152,3 +162,12 @@ class PinnedKey:
             with open(self.path) as f:
                 self._pem = f.read()
         return self._pem
+
+
+def json_object(raw: bytes) -> dict | None:
+    """The request body as a JSON object, or None if it is not valid JSON or not an object (the caller answers 400)."""
+    try:
+        body = json.loads(raw or b"{}")
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None

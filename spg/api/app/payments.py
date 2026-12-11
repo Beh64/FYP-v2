@@ -381,11 +381,10 @@ def refund(db: Session, p: Payment, amount: int | None, actor: str) -> Refund:
         amount = p.amount_cents - p.refunded_cents
     if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0 or p.refunded_cents + amount > p.amount_cents:
         raise HTTPException(422, "The refund is more than what is left of the payment.")
-    if p.method == "CARD":
-        res = vaultclient.call("/internal/refund", {"payment_ref": p.id, "amount_cents": amount, "nonce": secrets.token_hex(8)})
-        ok = res["status"] == "REFUNDED"
-    else:
-        ok = True  # the simulated bank has no refund call for QR; the ledger records it
+    # Card and QR refunds both go to the acquirer/bank (through the vault, which holds the acquirer key). SPG records
+    # REFUNDED only when the bank's signed reply says so.
+    res = vaultclient.call("/internal/refund", {"payment_ref": p.id, "amount_cents": amount, "nonce": secrets.token_hex(8)})
+    ok = res["status"] == "REFUNDED"
     r = Refund(id="re_" + secrets.token_hex(5), payment_id=p.id, amount_cents=amount, status="REFUNDED" if ok else "FAILED", created_by=actor)
     db.add(r)
     if not ok:

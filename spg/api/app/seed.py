@@ -36,7 +36,7 @@ def seed(db: Session):
         db.flush()
         db.add(MfaFactor(id="mfa_usr_book", user_id="usr_book", type="TOTP", secret=seal(config.SEALING_SECRET, b"MJQXGZJTGIQGC3TD")))
         # sandbox key the demo store uses (its secret comes from DEMO_KEY_SECRET)
-        db.add(ApiKey(id="pk_test_demostore", merchant_id="mer_demo", name="Demo store", mode="SANDBOX", secret_hash=sha256_hex(config.DEMO_KEY_SECRET)))
+        db.add(ApiKey(id="pk_test_demostore", merchant_id="mer_demo", name="Demo store", mode="SANDBOX", secret_sealed=seal(config.SEALING_SECRET, config.DEMO_KEY_SECRET.encode())))
         # the demo store's webhook endpoint, with a known signing secret
         db.add(WebhookEndpoint(id="we_demostore", merchant_id="mer_demo", url=os.getenv("DEMO_WEBHOOK_URL", "http://127.0.0.1:8003/spg/webhook"),
                                secret_sealed=seal(config.SEALING_SECRET, os.getenv("DEMO_WEBHOOK_SECRET", "whsec_demo_store_secret_do_not_use_in_production").encode())))

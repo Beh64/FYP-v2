@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from spgcommon import logscrub
-from spgcommon.crypto import ec_public_pem, ec_sign, load_or_create_ec, verify_signed
+from spgcommon.crypto import ec_public_pem, ec_sign, json_object, load_or_create_ec, verify_signed
 
 DATABASE_URL = os.getenv("ACQUIRER_DATABASE_URL", "sqlite:///./data/acquirer.db")
 # The acquirer is an outside party. It holds only its own things: its signing key pair and the key SPG's vault uses to sign
@@ -65,7 +65,10 @@ async def signed_request(request: Request) -> dict:
     raw = await request.body()
     if not verify_signed(lambda kid: ACQUIRER_KEY if kid == "acquirer" else None, request.headers, request.method, request.url.path, raw):
         raise HTTPException(401, "bad internal signature")
-    return json.loads(raw)
+    body = json_object(raw)
+    if body is None:
+        raise HTTPException(400, "Body must be a JSON object.")
+    return body
 
 
 @app.post("/authorise")
@@ -142,7 +145,9 @@ async def bank_page(token: str):
 async def bank_decide(token: str, request: Request):
     if not TOKEN_RE.match(token):
         raise HTTPException(404, "This QR code is not valid.")
-    body = await request.json()
+    body = json_object(await request.body())
+    if body is None:
+        raise HTTPException(400, "Body must be a JSON object.")
     code, info = await qr_details(token)
     if code != 200 or info.get("state") != "OPEN":
         raise HTTPException(409, "This QR code is no longer valid.")
@@ -153,6 +158,11 @@ async def bank_decide(token: str, request: Request):
         r = await c.post(f"{API_URL}/api/bank/callback", json={"payload": payload, "signature": ec_sign(signing_key, payload)})
     if r.status_code != 200:
         raise HTTPException(502, "SPG did not accept the confirmation: " + r.text[:200])
+    if status == "APPROVED":  # the bank keeps its own record, so a later refund is checked against what it really paid
+        with Session() as db:
+            db.merge(Auth(payment_ref=info["payment_ref"], status="APPROVED", auth_code="QR", message="Paid by QR",
+                          amount_cents=info["amount_cents"]))
+            db.commit()
     return {"status": status}
 
 

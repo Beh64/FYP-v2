@@ -128,7 +128,7 @@ function Keys() {
         <td>{k.status === 'ACTIVE' && <div className="gap"><button onClick={() => run(c => api(`/api/merchant/api-keys/${k.id}/rotate`, { body: { mfa_code: c } }), k.mode === 'LIVE', 'Rotating a live key.')}>Rotate</button>
           <button onClick={() => run(c => api(`/api/merchant/api-keys/${k.id}/revoke`, { body: { mfa_code: c } }), k.mode === 'LIVE', 'Revoking a live key.')}>Revoke</button></div>}</td></tr>)}</tbody></table></div>
     <div className="card"><h3>How requests are signed</h3>
-      <p className="small">Send <b>SPG-Key</b> (the key ID), <b>SPG-Timestamp</b> (Unix seconds) and <b>SPG-Signature</b> = HMAC-SHA256(key, timestamp + "." + METHOD + "." + path-with-query + "." + body) as hex, where <b>key = SHA-256(secret)</b> as hex. SPG stores only that hash, never your secret. Requests older than 5 minutes are rejected, and an exact copy of a signed POST is refused. Add <b>Idempotency-Key</b> to make a retry safe.</p>
+      <p className="small">Send <b>SPG-Key</b> (the key ID), <b>SPG-Timestamp</b> (Unix seconds) and <b>SPG-Signature</b> = HMAC-SHA256(<b>secret</b>, timestamp + "." + METHOD + "." + path-with-query + "." + body) as hex. SPG keeps the secret encrypted and shows it only once. Requests older than 5 minutes are rejected, and an exact copy of a signed POST is refused. Add <b>Idempotency-Key</b> to make a retry safe.</p>
       <pre className="mono">POST /v1/payments {'{'}"amount_cents": 1290, "currency": "SGD", "order_ref": "ORD-1", "success_url": "…", "cancel_url": "…"{'}'}</pre></div>
   </>)
 }
