@@ -15,6 +15,8 @@ ACQUIRER_URL = env("ACQUIRER_INTERNAL_URL", "http://127.0.0.1:8002")
 PUBLIC_URL = env("PUBLIC_URL", "http://localhost:8000")          # where shoppers reach the checkout
 VAULT_PUBLIC_URL = env("VAULT_PUBLIC_URL", "http://localhost:8001")  # origin of the card-field iframe
 BANK_PUBLIC_URL = env("BANK_PUBLIC_URL", "http://localhost:8002")    # origin of the simulated bank page
+# The bank's public key, pinned: a file put in place at set-up (written by acquirer-sim), never downloaded at run time.
+ACQUIRER_PUBLIC_KEY_FILE = env("ACQUIRER_PUBLIC_KEY_FILE", "./data/acquirer/acquirer_public.pem")
 SECURE_COOKIES = env("SECURE_COOKIES", "0") == "1"
 SMTP_HOST = env("SMTP_HOST")
 SMTP_PORT = int(env("SMTP_PORT", "1025"))
@@ -31,6 +33,7 @@ CHECKOUT_MINUTES = int(env("CHECKOUT_MINUTES", "30"))              # how long th
 HELD_REVIEW_DAYS = int(env("HELD_REVIEW_DAYS", "7"))            # a held payment nobody decides on expires after this long
 REFUND_MFA_CENTS = int(env("REFUND_MFA_CENTS", "50000"))        # refunds of this size or more ask the merchant for an authenticator code (S$500)
 STEPUP_SECONDS = int(env("STEPUP_SECONDS", "300"))
+CARD_TOKEN_MINUTES = int(env("CARD_TOKEN_MINUTES", "15"))  # a card token from the checkout frame pays once, within this time
 QR_SECONDS = int(env("QR_SECONDS", "300"))               # one QR code works for 5 minutes
 QR_PAYMENT_MINUTES = int(env("QR_PAYMENT_MINUTES", "30"))  # a QR payment waits this long for the shopper before it expires
 RECONCILE_AFTER = int(env("RECONCILE_AFTER", "20"))

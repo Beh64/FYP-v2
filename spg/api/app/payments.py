@@ -2,12 +2,12 @@
 import base64, hashlib, hmac, io, json, secrets, time, uuid
 from datetime import timedelta
 
-import httpx, qrcode, qrcode.image.svg
+import qrcode, qrcode.image.svg
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from spgcommon.crypto import b64, ec_verify, hmac_hex, sha256_hex, sign_body, unseal
+from spgcommon.crypto import PinnedKey, b64, ec_verify, hmac_hex, sha256_hex, sign_body, unseal
 from . import audit, config, fraud, keys, security, vaultclient
 from .models import (to_epoch, Merchant, Payment, PaymentEvent, QrToken, Receipt, Refund, ReviewCase, SavedCard, User, WebhookDelivery,
                      WebhookEndpoint, now)
@@ -103,6 +103,9 @@ def create_payment(db: Session, merchant: Merchant, mode: str, body: dict) -> Pa
         raise HTTPException(422, "amount_cents must be a whole number between 100 and 5,000,000.")
     if (body.get("currency") or "SGD") != "SGD":
         raise HTTPException(422, "Only SGD is supported.")
+    for f in ("success_url", "cancel_url"):  # shown to the shopper as links, so only web addresses are allowed
+        if body.get(f) and not str(body[f]).startswith(("https://", "http://")):
+            raise HTTPException(422, f"{f} must start with https:// (or http:// in the sandbox).")
     p = Payment(id=pid(), merchant_id=merchant.id, mode=mode, amount_cents=amount, currency="SGD",
                 order_ref=str(body.get("order_ref", ""))[:80], description=str(body.get("description", ""))[:200],
                 success_url=str(body.get("success_url", ""))[:300], cancel_url=str(body.get("cancel_url", ""))[:300])
@@ -125,6 +128,10 @@ def submit(db: Session, p: Payment, *, method: str, email: str, user: User | Non
         if not token:
             raise HTTPException(422, "Enter your card details first.")
         info = vaultclient.call("/internal/card_info", {"token": token})
+        if not saved_card:  # a token typed in at the checkout is single-use and short-lived; only saved cards are reused
+            used = db.scalars(select(Payment.id).where(Payment.card_token == token, Payment.id != p.id).limit(1)).first()
+            if used or time.time() - info.get("created", 0) > config.CARD_TOKEN_MINUTES * 60:
+                raise HTTPException(422, "Please enter your card details again.")
         p.card_token, p.card_last4, p.card_brand = token, info["last4"], info["brand"]
         p.card_fingerprint, p.card_country = info["fingerprint"], info["country"]
         p.save_card = bool(save_card and user and not saved_card)
@@ -226,7 +233,7 @@ def run_authorisation(db: Session, p: Payment):
 
 
 def apply_acquirer_result(db: Session, p: Payment, res: dict):
-    db.refresh(p)
+    db.refresh(p, with_for_update=True)  # lock the row: an analyst or the worker may be changing this payment right now
     st = res.get("status")
     if p.status not in ("PROCESSING", "UNKNOWN"):
         return
@@ -329,20 +336,14 @@ def qr_svg(url: str) -> str:
     return buf.getvalue().decode()
 
 
-_bank_key: dict[str, str] = {}
-
-
-def bank_public_key() -> str:
-    if "pem" not in _bank_key:
-        _bank_key["pem"] = httpx.get(config.ACQUIRER_URL + "/.well-known/acquirer-key", timeout=5).json()["public_key"]
-    return _bank_key["pem"]
+bank_key = PinnedKey(config.ACQUIRER_PUBLIC_KEY_FILE)
 
 
 def qr_callback(db: Session, payload: dict, signature: str):
     try:
-        key_ok = ec_verify(bank_public_key(), payload, signature)
-    except Exception:
-        raise HTTPException(503, "Cannot reach the bank to check its key.")
+        key_ok = ec_verify(bank_key.pem(), payload, signature)
+    except RuntimeError:
+        raise HTTPException(503, "The bank's public key is not installed.")
     if not key_ok:
         audit.record(db, "bank", "qr.callback_rejected", payload.get("token", "")[:12], {"why": "bad signature"})
         db.commit()
@@ -352,7 +353,9 @@ def qr_callback(db: Session, payload: dict, signature: str):
     t = find_qr(db, str(payload.get("token", "")), lock=True)  # locked: two callbacks cannot both succeed
     if not t or t.state != "OPEN" or t.expires_at < now():
         raise HTTPException(409, "The QR code is used, expired or unknown.")
-    p = db.get(Payment, t.payment_id)
+    p = db.get(Payment, t.payment_id, with_for_update=True, populate_existing=True)  # the worker may be expiring it right now
+    if p.status != "PENDING_QR":
+        raise HTTPException(409, "This payment is no longer waiting for the bank.")
     if payload.get("payment_ref") != p.id or payload.get("amount_cents") != p.amount_cents:
         raise HTTPException(409, "The confirmation does not match the payment.")
     t.state = "USED"
@@ -410,9 +413,9 @@ def refund(db: Session, p: Payment, amount: int | None, actor: str) -> Refund:
 
 # ------------------------------------------------------------------ analyst decision
 def decide_review(db: Session, case: ReviewCase, approve: bool, analyst: User, reason: str):
-    if case.status != "OPEN":
-        raise HTTPException(409, "This case is already decided.")
     p = db.get(Payment, case.payment_id)
+    if case.status != "OPEN" or p.status != "HELD":  # the caller has locked both rows, so this check cannot go stale
+        raise HTTPException(409, "This case is already decided.")
     audit.record(db, f"user:{analyst.id}", "review.approve" if approve else "review.reject", p.id, {"reason": reason})
     case.status, case.analyst_id, case.reason, case.decided_at = ("APPROVED" if approve else "REJECTED"), analyst.id, reason, now()
     if approve:
@@ -437,13 +440,18 @@ def decide_review(db: Session, case: ReviewCase, approve: bool, analyst: User, r
 def reconcile_unknown(db: Session):
     """Ask the acquirer for the real result of payments stuck in UNKNOWN (or in PROCESSING after a crash)."""
     t = now()
-    stuck = list(db.scalars(select(Payment).where(
+    stuck = list(db.scalars(select(Payment.id).where(
         ((Payment.status == "UNKNOWN") & (Payment.updated_at < t - timedelta(seconds=config.RECONCILE_AFTER))) |
         ((Payment.status == "PROCESSING") & (Payment.updated_at < t - timedelta(seconds=config.RECONCILE_AFTER * 3))))))
-    for p in stuck:
+    db.commit()
+    for pid in stuck:
         try:
-            res = vaultclient.call("/internal/status", {"payment_ref": p.id, "nonce": secrets.token_hex(8)})
+            res = vaultclient.call("/internal/status", {"payment_ref": pid, "nonce": secrets.token_hex(8)})
         except HTTPException:
+            continue
+        p = db.get(Payment, pid, with_for_update=True, populate_existing=True)  # lock and read again before changing it
+        if p.status not in ("PROCESSING", "UNKNOWN"):
+            db.commit()
             continue
         if p.status == "PROCESSING":
             transition(db, p, "UNKNOWN", "worker", "recovering after an interruption")
@@ -455,15 +463,25 @@ def reconcile_unknown(db: Session):
         db.commit()
 
 
+def locked(stmt):
+    """SELECT ... FOR UPDATE that reads fresh values: rows another transaction changed meanwhile are re-checked or skipped."""
+    return stmt.with_for_update().execution_options(populate_existing=True)
+
+
 def expire_stale(db: Session):
+    """Called by spg-worker and when a checkout page loads. Every row it changes is locked first, so the two cannot clash
+    with each other or with an analyst decision. Each step commits on its own, so no step waits while holding another's locks."""
     t = now()
-    for p in db.scalars(select(Payment).where(Payment.status == "PENDING_STEPUP", Payment.stepup_expires < t)):
-        hold(db, p, "step-up expired")
-    for q in db.scalars(select(QrToken).where(QrToken.state == "OPEN", QrToken.expires_at < t)):
+    for q in db.scalars(locked(select(QrToken).where(QrToken.state == "OPEN", QrToken.expires_at < t))):
         q.state = "EXPIRED"  # the code dies after 5 minutes; the payment itself keeps waiting and the shopper can ask for a new code
-    for p in db.scalars(select(Payment).where(Payment.status == "PENDING_QR", Payment.updated_at < t - timedelta(minutes=config.QR_PAYMENT_MINUTES))):
+    db.commit()
+    for p in db.scalars(locked(select(Payment).where(Payment.status == "PENDING_STEPUP", Payment.stepup_expires < t))):
+        hold(db, p, "step-up expired")
+    db.commit()
+    for p in db.scalars(locked(select(Payment).where(Payment.status == "PENDING_QR", Payment.updated_at < t - timedelta(minutes=config.QR_PAYMENT_MINUTES)))):
         transition(db, p, "EXPIRED", "system", "no QR payment within the waiting time")
-    for p in db.scalars(select(Payment).where(Payment.status == "HELD", Payment.updated_at < t - timedelta(days=config.HELD_REVIEW_DAYS))):
+    db.commit()
+    for p in db.scalars(locked(select(Payment).where(Payment.status == "HELD", Payment.updated_at < t - timedelta(days=config.HELD_REVIEW_DAYS)))):
         case = db.scalars(select(ReviewCase).where(ReviewCase.payment_id == p.id, ReviewCase.status == "OPEN")).first()
         if case:
             case.status, case.reason, case.decided_at = "EXPIRED", f"no decision within {config.HELD_REVIEW_DAYS} days", t
@@ -472,6 +490,7 @@ def expire_stale(db: Session):
             security.queue_email(db, p.email, "Your payment expired",
                                  f"Your payment of {money(p.amount_cents)} was not decided within {config.HELD_REVIEW_DAYS} days, so it has expired and nothing was charged. "
                                  "You can try again with the merchant.")
-    for p in db.scalars(select(Payment).where(Payment.status == "CREATED", Payment.created_at < t - timedelta(hours=2))):
+    db.commit()
+    for p in db.scalars(locked(select(Payment).where(Payment.status == "CREATED", Payment.created_at < t - timedelta(hours=2)))):
         transition(db, p, "EXPIRED", "system", "never submitted")
     db.commit()

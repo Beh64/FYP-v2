@@ -79,6 +79,12 @@ def list_keys(db: Session) -> list[dict]:
     return out
 
 
+def _send_to_vault(versions: list):
+    """The vault may run on its own VM with its own copy of the service-key file. It gets the new list (keys stay sealed)
+    before spg-api starts using it, so the two never disagree about which key is current."""
+    vaultclient.call("/internal/service-keys", {"versions": versions})
+
+
 def rotate(db: Session, purpose: str) -> str:
     if purpose == "RECEIPT_SIGNING":
         for k in db.scalars(select(KeyVersion).where(KeyVersion.purpose == purpose, KeyVersion.status == "ACTIVE")):
@@ -87,7 +93,9 @@ def rotate(db: Session, purpose: str) -> str:
         _new_receipt_key(db, f"rcpt-v{n}")
         return f"rcpt-v{n}"
     if purpose == "SERVICE_HMAC":
-        kid = vaultclient.keyring.rotate()
+        kid, versions = vaultclient.keyring.planned_rotation()
+        _send_to_vault(versions)  # vault first (signed with the current key); if it is unreachable nothing changes (URS A9 5a)
+        vaultclient.keyring.replace(versions)
         sync_hmac(db)
         return kid
     if purpose == "MASTER":
@@ -100,7 +108,9 @@ def revoke(db: Session, purpose: str, version: str):
         vaultclient.call(f"/internal/keys/{version}/revoke")
         return
     if purpose == "SERVICE_HMAC":
-        vaultclient.keyring.revoke(version)
+        versions = vaultclient.keyring.planned_revoke(version)
+        _send_to_vault(versions)
+        vaultclient.keyring.replace(versions)
         sync_hmac(db)
         return
     kv = db.get(KeyVersion, version)

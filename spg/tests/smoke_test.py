@@ -739,7 +739,8 @@ def vault_sql(q):
     if url.startswith("postgresql"):
         import psycopg
         with psycopg.connect(url.replace("postgresql+psycopg://", "postgresql://"), autocommit=True) as cn:
-            return cn.execute(q).fetchall()
+            cur = cn.execute(q)
+            return cur.fetchall() if cur.description else []
     with sqlite3.connect(os.path.join(os.path.dirname(__file__), "..", ".run", "vault_db.sqlite")) as cn:
         return cn.execute(q).fetchall()
 
@@ -758,6 +759,98 @@ except Exception:
     _opened_with_vault_secret = False
 check("the app's secret cannot open the vault master key", not _opened_with_app_secret)
 check("the vault's own secret can", _opened_with_vault_secret)
+
+section("Fixes from the December review: concurrent decisions, internal calls, acquirer key, card tokens")
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "common"))
+from spgcommon.crypto import Keyring, ec_sign, new_ec_key, signed_headers  # noqa: E402
+RUN = os.path.join(os.path.dirname(__file__), "..", ".run")
+ring = Keyring(os.path.join(RUN, "secrets", "service_hmac.json"), os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me"))
+an2, ad2 = login("analyst@spg.example"), login("admin@spg.example")
+
+# --- two staff members decide the same held card payment at the same moment: exactly one decision may apply
+race_ok = True
+for i in range(3):
+    p, t = new_payment(129900)
+    tok = tokenise(next_pan())
+    db_sql("update payments set status='HELD', method='CARD', card_token=?, card_last4='0000', card_brand='Visa', email=? where id=?",
+           (tok, f"race{i}-{secrets.token_hex(2)}@example.com", p["id"]))
+    case_id = "case_race" + secrets.token_hex(3)
+    db_sql("insert into review_cases (id, payment_id, status, created_at) values (?, ?, 'OPEN', ?)", (case_id, p["id"], datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")))
+    codes = {}
+
+    def _decide(who, client, approve):
+        codes[who] = client.post(f"/api/backoffice/reviews/{case_id}/decision", json={"approve": approve, "reason": f"race test by {who}"}).status_code
+    th = [threading.Thread(target=_decide, args=("analyst", an2, True)), threading.Thread(target=_decide, args=("admin", ad2, False))]
+    [x.start() for x in th]
+    [x.join() for x in th]
+    final = wait_for(lambda: (lambda st: st if st in ("SUCCEEDED", "BLOCKED") else None)(db_sql("select status from payments where id=?", (p["id"],))[0][0]), 20)
+    with sqlite3.connect(os.path.join(RUN, "acquirer.sqlite")) as cn:
+        charged = cn.execute("select status from auth where payment_ref=?", (p["id"],)).fetchone()
+    race_ok &= sorted(codes.values()) == [200, 409] and ((final == "SUCCEEDED") == bool(charged and charged[0] == "APPROVED"))
+check("two decisions on one case at the same moment: one applies, the other is refused, and SPG agrees with the bank", race_ok)
+
+# --- internal calls: method and path are signed, every request carries a nonce, and an exact copy is refused
+tok = tokenise(next_pan())
+body = json.dumps({"token": tok}).encode()
+h = signed_headers(*ring.active(), "POST", "/internal/card_info", body)
+check("a signed internal call works once", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 200)
+check("... and the same signed bytes sent again are refused", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 401)
+h = signed_headers(*ring.active(), "POST", "/internal/status", body)
+check("a signature made for one internal path is refused on another", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 401)
+h = signed_headers(*ring.active(), "POST", "/internal/card_info", body)
+h.pop("SPG-Nonce")
+check("an internal call without a nonce is refused", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 401)
+rb = json.dumps({"payment_ref": "pay_x", "amount_cents": 100, "nonce": "n" * 16}).encode()
+check("the acquirer refuses a call signed with SPG's service key", httpx.post(BANK + "/refund", content=rb, headers=signed_headers(*ring.active(), "POST", "/refund", rb)).status_code == 401)
+check("the vault refuses a call signed with the acquirer's key", httpx.post(VAULT + "/internal/card_info", content=body,
+      headers=signed_headers("acquirer", os.getenv("ACQUIRER_KEY", "dev-acquirer-key-change-me").encode(), "POST", "/internal/card_info", body)).status_code == 401)
+
+# --- the acquirer is an outside party: it does not get SPG's secrets, and its public key is pinned, not downloaded
+_env = ""
+try:
+    with open(f"/proc/{open(os.path.join(RUN, 'acquirer.pid')).read().strip()}/environ", "rb") as f:
+        _env = f.read().decode(errors="replace")
+except OSError:
+    _env = "unknown"
+if _env != "unknown":
+    check("the acquirer process does not have SPG's sealing secret", "SEALING_SECRET=" not in _env.replace("VAULT_SEALING_SECRET=", ""))
+check("the acquirer's folder holds only its own keys", sorted(os.listdir(os.path.join(RUN, "acquirer"))) == ["acquirer_ec.pem", "acquirer_public.pem"])
+check("the acquirer no longer hands out its public key over the network", httpx.get(BANK + "/.well-known/acquirer-key").status_code == 404)
+_fake = {"token": "x" * 20, "payment_ref": "pay_x", "amount_cents": 100, "status": "APPROVED", "nonce": "n", "ts": int(time.time())}
+check("a bank callback signed with any other key is refused", httpx.post(API + "/api/bank/callback", json={"payload": _fake, "signature": ec_sign(new_ec_key(), _fake)}).status_code == 401)
+
+# --- service-key changes are handed to the vault first; it refuses a list that is not sound
+kl = json.dumps({"versions": [dict(v, status="ACTIVE") for v in json.load(open(ring.path))["versions"]]}).encode()
+check("the vault refuses a service-key list with more than one active key",
+      httpx.post(VAULT + "/internal/service-keys", content=kl, headers=signed_headers(*ring.active(), "POST", "/internal/service-keys", kl)).status_code == 422)
+r = ad2.post("/api/backoffice/keys/rotate", json={"purpose": "SERVICE_HMAC", "mfa_code": totp(SECRETS["admin@spg.example"])})
+p, t = new_payment(1500)
+check("after a service-key rotation the vault and spg-api still agree (a card payment works)", r.status_code == 200 and pay(shopper, p, t).json()["status"] == "SUCCEEDED")
+
+# --- card tokens typed in at the checkout pay once, within 15 minutes
+tok = tokenise(next_pan())
+p1, t1 = new_payment(1300)
+p2, t2 = new_payment(1300)
+check("a fresh card token pays", pay(shopper, p1, t1, card_token=tok).json().get("status") == "SUCCEEDED")
+check("the same card token cannot pay a second payment", pay(shopper, p2, t2, card_token=tok).status_code == 422)
+tok = tokenise(next_pan())
+vault_sql(f"update card_token set created_at = '2000-01-01 00:00:00' where token = '{tok}'")
+p3, t3 = new_payment(1300)
+check("a card token older than 15 minutes is refused", pay(shopper, p3, t3, card_token=tok).status_code == 422)
+
+# --- merchant return links must be web addresses
+check("a javascript: return link is refused", merchant_call("POST", "/v1/payments", {"amount_cents": 1000, "success_url": "javascript:alert(1)"}).status_code == 422)
+check("an https return link is accepted", merchant_call("POST", "/v1/payments", {"amount_cents": 1000, "success_url": "https://shop.example/thanks"}).status_code == 201)
+
+# --- splitting a large refund into small ones still asks for a code once the total reaches S$500
+mer = login("merchant@democoffee.example")
+p, t = new_payment(60000)
+pay(shopper, p, t, method="QR", email=f"split-{secrets.token_hex(2)}@example.com")
+tok = status_of(shopper, p, t)["qr"]["url"].rsplit("/", 1)[1]
+httpx.post(BANK + f"/bank/qr/{tok}/decide", json={"approve": True})
+wait_for(lambda: status_of(shopper, p, t)["status"] == "SUCCEEDED", 20)
+check("a S$499.99 refund needs no code", mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={"amount_cents": 49999}).status_code == 200)
+check("one more cent, bringing the total to S$500, needs a code", mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={"amount_cents": 1}).status_code == 403)
 
 # --- sign out everywhere (last, because it ends the other alex sessions used above)
 a1, a2 = login("alex@example.com"), login("alex@example.com")

@@ -126,7 +126,9 @@ class RefundBody(BaseModel):
 def refund(pid: str, body: RefundBody, db: Session = Depends(get_db), user: User = Depends(M)):
     p = own(db, user, pid)
     amount = body.amount_cents if body.amount_cents is not None else p.amount_cents - p.refunded_cents
-    if isinstance(amount, int) and amount >= config.REFUND_MFA_CENTS:  # a large refund is a sensitive action: ask for a fresh code
+    # A large refund is a sensitive action: ask for a fresh code once the refunds on this payment reach S$500 in total,
+    # so splitting one large refund into small ones does not avoid the check.
+    if isinstance(amount, int) and p.refunded_cents + amount >= config.REFUND_MFA_CENTS:
         deps.require_mfa(db, user, body.mfa_code)
     r = payments.refund(db, p, body.amount_cents, f"user:{user.id}")
     return {"id": r.id, "status": r.status}

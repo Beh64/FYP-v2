@@ -43,6 +43,10 @@ def decide(case_id: str, body: Decision, db: Session = Depends(get_db), user: Us
     case = db.get(ReviewCase, case_id)
     if not case:
         raise HTTPException(404, "Case not found.")
+    # Lock the payment, then the case (always in this order), and read both again. A second analyst deciding at the same
+    # moment waits here and then sees that the case is already decided, so two decisions can never both apply.
+    db.get(Payment, case.payment_id, with_for_update=True, populate_existing=True)
+    case = db.get(ReviewCase, case_id, with_for_update=True, populate_existing=True)
     payments.decide_review(db, case, body.approve, user, body.reason.strip())
     return {"ok": True, "status": db.get(Payment, case.payment_id).status}
 

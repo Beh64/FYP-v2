@@ -10,19 +10,23 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from spgcommon import logscrub
-from spgcommon.crypto import Keyring, ec_public_pem, ec_sign, load_or_create_ec, verify_internal
+from spgcommon.crypto import ec_public_pem, ec_sign, load_or_create_ec, verify_signed
 
 DATABASE_URL = os.getenv("ACQUIRER_DATABASE_URL", "sqlite:///./data/acquirer.db")
-SEALING_SECRET = os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me")
-SECRETS_DIR = os.getenv("SECRETS_DIR", "./data/secrets")
+# The acquirer is an outside party. It holds only its own things: its signing key pair and the key SPG's vault uses to sign
+# requests to it (ACQUIRER_KEY). It never gets SPG's sealing secret or service keys.
+ACQUIRER_KEY = os.getenv("ACQUIRER_KEY", "dev-acquirer-key-change-me").encode()
+SECRETS_DIR = os.getenv("ACQUIRER_SECRETS_DIR", "./data/acquirer")
 API_URL = os.getenv("API_INTERNAL_URL", "http://127.0.0.1:8000")
 TIMEOUT_SLEEP = float(os.getenv("ACQUIRER_TIMEOUT_SLEEP", "15"))  # how long the "timeout" test card stalls
 
 os.makedirs("data", exist_ok=True)
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {})
 Session = sessionmaker(engine, expire_on_commit=False)
-keyring = Keyring(os.path.join(SECRETS_DIR, "service_hmac.json"), SEALING_SECRET)
 signing_key = load_or_create_ec(os.path.join(SECRETS_DIR, "acquirer_ec.pem"))
+# Publish the public key as a file. SPG pins this file (spg-api and spg-vault read it; on two VMs it is copied once at set-up).
+with open(os.path.join(SECRETS_DIR, "acquirer_public.pem"), "w") as _f:
+    _f.write(ec_public_pem(signing_key))
 
 
 class Base(DeclarativeBase):
@@ -59,14 +63,9 @@ def reply(result: dict) -> dict:
 
 async def signed_request(request: Request) -> dict:
     raw = await request.body()
-    if not verify_internal(keyring, request.headers, raw):
+    if not verify_signed(lambda kid: ACQUIRER_KEY if kid == "acquirer" else None, request.headers, request.method, request.url.path, raw):
         raise HTTPException(401, "bad internal signature")
     return json.loads(raw)
-
-
-@app.get("/.well-known/acquirer-key")
-def public_key():
-    return {"public_key": ec_public_pem(signing_key), "alg": "ECDSA-P256-SHA256"}
 
 
 @app.post("/authorise")

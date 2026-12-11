@@ -38,7 +38,7 @@ function Detail({ id, onClose, onChange }: { id: string; onClose: () => void; on
     }
     const cents = body.amount_cents ?? data.amount_cents - data.refunded_cents
     try {
-      if (cents >= data.refund_mfa_cents) { const c = await ask(`Refund ${money(cents)}. Large refunds need a fresh authenticator code.`); if (!c) return; body.mfa_code = c }
+      if (data.refunded_cents + cents >= data.refund_mfa_cents) { const c = await ask(`Refund ${money(cents)}. Once refunds on a payment reach ${money(data.refund_mfa_cents)} in total, a fresh authenticator code is needed.`); if (!c) return; body.mfa_code = c }
       await api(`/api/merchant/transactions/${id}/refund`, { body }); setAmt(''); reload(); onChange()
     } catch (x: any) { setErr(x.message) }
   }

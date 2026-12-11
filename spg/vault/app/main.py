@@ -16,7 +16,7 @@ from sqlalchemy import ForeignKey, LargeBinary, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from spgcommon import logscrub
-from spgcommon.crypto import Keyring, ec_verify, hmac_hex, internal_headers, seal, unseal, verify_internal
+from spgcommon.crypto import Keyring, PinnedKey, ec_verify, hmac_hex, seal, signed_headers, unseal, verify_internal
 
 DATABASE_URL = os.getenv("VAULT_DATABASE_URL", "sqlite:///./data/vault.db")
 SEALING_SECRET = os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me")   # opens the shared service-key file (the vault must read it)
@@ -28,6 +28,10 @@ ACQUIRER_URL = os.getenv("ACQUIRER_URL", "http://127.0.0.1:8002")
 FINGERPRINT_SECRET = os.getenv("FINGERPRINT_SECRET", "dev-fingerprint-secret").encode()
 ALLOWED_PARENTS = [o for o in os.getenv("ALLOWED_PARENT_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if o]
 ACQUIRER_TIMEOUT = float(os.getenv("ACQUIRER_TIMEOUT", "10"))
+# The acquirer is an outside party, so it gets its own key for our requests, never SPG's service key or sealing secret.
+ACQUIRER_KEY = os.getenv("ACQUIRER_KEY", "dev-acquirer-key-change-me").encode()
+# The acquirer's public key is pinned: a file put in place at set-up, never downloaded, so its signed replies can be trusted.
+acquirer_public = PinnedKey(os.getenv("ACQUIRER_PUBLIC_KEY_FILE", "./data/acquirer/acquirer_public.pem"))
 
 if DATABASE_URL.startswith("sqlite"):
     os.makedirs("data", exist_ok=True)
@@ -91,7 +95,6 @@ TEST_CARDS = {
 _cvc: dict[str, tuple[str, float]] = {}   # CVC kept in memory only, 60 s
 TRUST_PROXY = os.getenv("TRUST_PROXY", "0") == "1"
 _lock = threading.Lock()
-_acq_pub: dict[str, str] = {}
 
 app = FastAPI(title="spg-vault")
 
@@ -200,7 +203,7 @@ async def create_token(request: Request):
 # ----------------------------------------------------------------- internal (HMAC-signed calls from spg-api)
 async def internal(request: Request) -> dict:
     raw = await request.body()
-    if not verify_internal(keyring, request.headers, raw):
+    if not verify_internal(keyring, request.headers, request.method, request.url.path, raw):
         raise HTTPException(401, "bad internal signature")
     return json.loads(raw or b"{}")
 
@@ -213,23 +216,17 @@ async def card_info(request: Request):
         if not c:
             raise HTTPException(404, "unknown token")
         return {"last4": c.last4, "brand": c.brand, "fingerprint": c.fingerprint, "country": c.country,
-                "exp": f"{c.exp_month:02d}/{str(c.exp_year)[2:]}"}
-
-
-async def acquirer_key() -> str:
-    if "pem" not in _acq_pub:
-        async with httpx.AsyncClient(timeout=5) as c:
-            _acq_pub["pem"] = (await c.get(f"{ACQUIRER_URL}/.well-known/acquirer-key")).json()["public_key"]
-    return _acq_pub["pem"]
+                "exp": f"{c.exp_month:02d}/{str(c.exp_year)[2:]}",
+                "created": int(c.created_at.replace(tzinfo=timezone.utc).timestamp())}  # spg-api refuses old one-time tokens
 
 
 async def call_acquirer(path: str, payload: dict):
     body = json.dumps(payload).encode()
     async with httpx.AsyncClient(timeout=ACQUIRER_TIMEOUT) as c:
-        r = await c.post(f"{ACQUIRER_URL}{path}", content=body, headers=internal_headers(keyring, body))
+        r = await c.post(f"{ACQUIRER_URL}{path}", content=body, headers=signed_headers("acquirer", ACQUIRER_KEY, "POST", path, body))
     r.raise_for_status()
     data = r.json()
-    if not ec_verify(await acquirer_key(), data["result"], data["signature"]):
+    if not ec_verify(acquirer_public.pem(), data["result"], data["signature"]):
         raise HTTPException(502, "acquirer signature check failed")
     res = data["result"]
     if res.get("nonce") != payload["nonce"] or res.get("payment_ref") != payload["payment_ref"]:
@@ -322,6 +319,18 @@ async def revoke(version: str, request: Request):
         k.status, k.revoked_at = "REVOKED", utcnow()
         db.commit()
     return {"revoked": version}
+
+
+@app.post("/internal/service-keys")
+async def service_keys(request: Request):
+    """spg-api rotated or revoked the service key: it sends the new key list (signed with the key that is still current),
+    and only saves it itself once the vault has it. On two VMs the vault keeps its own copy, so this keeps both in step."""
+    d = await internal(request)
+    try:
+        keyring.replace(d["versions"])
+    except Exception as e:
+        raise HTTPException(422, f"key list refused: {e.__class__.__name__}")
+    return {"ok": True}
 
 
 @app.get("/health")

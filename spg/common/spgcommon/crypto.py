@@ -86,31 +86,42 @@ class Keyring:
                 return unseal(self.secret, v["sealed"])
         return None
 
-    def rotate(self):
-        with self._lock:
-            versions = []
-            if os.path.exists(self.path):
-                with open(self.path) as f:
-                    versions = json.load(f)["versions"]
-            for v in versions:
-                if v["status"] == "ACTIVE":
-                    v["status"] = "RETIRED"
-            kid = f"hmac-v{len(versions) + 1}"
-            versions.append({"id": kid, "status": "ACTIVE", "created_at": int(time.time()),
-                             "sealed": seal(self.secret, secrets.token_bytes(32))})
-            self._write(versions)
-            return kid
+    def _read(self):
+        with open(self.path) as f:
+            return json.load(f)["versions"]
 
-    def revoke(self, kid: str):
+    def planned_rotation(self):
+        """The key list after a rotation, without saving it: spg-api first hands it to spg-vault, then saves it."""
+        versions = self._read()
+        for v in versions:
+            if v["status"] == "ACTIVE":
+                v["status"] = "RETIRED"
+        kid = f"hmac-v{len(versions) + 1}"
+        versions.append({"id": kid, "status": "ACTIVE", "created_at": int(time.time()),
+                         "sealed": seal(self.secret, secrets.token_bytes(32))})
+        return kid, versions
+
+    def planned_revoke(self, kid: str):
+        versions = self._read()
+        if not any(v["id"] == kid for v in versions):
+            raise ValueError("unknown key")
+        for v in versions:
+            if v["id"] == kid:
+                v["status"] = "REVOKED"
+        if not any(v["status"] == "ACTIVE" for v in versions):  # revoking the active key: a new one takes over at once
+            versions.append({"id": f"hmac-v{len(versions) + 1}", "status": "ACTIVE", "created_at": int(time.time()),
+                             "sealed": seal(self.secret, secrets.token_bytes(32))})
+        return versions
+
+    def replace(self, versions: list):
+        """Save a full key list (received from spg-api, or planned above). Every key must open with our sealing secret."""
+        for v in versions:
+            if v.get("status") not in ("ACTIVE", "RETIRED", "REVOKED") or not str(v.get("id", "")).startswith("hmac-v"):
+                raise ValueError("bad key entry")
+            unseal(self.secret, v["sealed"])
+        if sum(v["status"] == "ACTIVE" for v in versions) != 1:
+            raise ValueError("exactly one key must be active")
         with self._lock:
-            with open(self.path) as f:
-                versions = json.load(f)["versions"]
-            for v in versions:
-                if v["id"] == kid:
-                    v["status"] = "REVOKED"
-            if not any(v["status"] == "ACTIVE" for v in versions):
-                versions.append({"id": f"hmac-v{len(versions) + 1}", "status": "ACTIVE", "created_at": int(time.time()),
-                                 "sealed": seal(self.secret, secrets.token_bytes(32))})
             self._write(versions)
 
     def _create_first(self):
@@ -134,16 +145,50 @@ class Keyring:
         os.replace(tmp, self.path)
 
 
-def internal_headers(keyring: Keyring, body: bytes) -> dict:
+def request_message(nonce: str, method: str, path: str, body: bytes) -> bytes:
+    """What a signed call covers, besides the timestamp: a random nonce (so two identical calls in the same second still
+    differ), the method and path (so a signature for one endpoint cannot be used on another) and the exact body."""
+    return f"{nonce}.{method.upper()}.{path}.".encode() + body
+
+
+def signed_headers(kid: str, key: bytes, method: str, path: str, body: bytes) -> dict:
+    ts, nonce = int(time.time()), secrets.token_hex(12)
+    return {"SPG-Key-Id": kid, "SPG-Timestamp": str(ts), "SPG-Nonce": nonce,
+            "SPG-Signature": sign_body(key, ts, request_message(nonce, method, path, body)), "Content-Type": "application/json"}
+
+
+def internal_headers(keyring: Keyring, method: str, path: str, body: bytes) -> dict:
     kid, key = keyring.active()
-    ts = int(time.time())
-    return {"SPG-Key-Id": kid, "SPG-Timestamp": str(ts), "SPG-Signature": sign_body(key, ts, body),
-            "Content-Type": "application/json"}
+    return signed_headers(kid, key, method, path, body)
 
 
-def verify_internal(keyring: Keyring, headers, body: bytes) -> bool:
-    key = keyring.get(headers.get("spg-key-id", ""))
-    return bool(key) and check_signature(key, headers.get("spg-timestamp", ""), body, headers.get("spg-signature", ""))
+_seen: dict[str, float] = {}
+_seen_lock = threading.Lock()
+
+
+def first_use(signature: str, window: int = WINDOW) -> bool:
+    """True the first time a signature is seen. A copied request is refused for as long as its timestamp is valid.
+    Kept in memory, so it protects one process: spg-vault and the acquirer each run as one process."""
+    now = time.time()
+    with _seen_lock:
+        for s in [s for s, exp in _seen.items() if exp < now]:
+            del _seen[s]
+        if signature in _seen:
+            return False
+        _seen[signature] = now + 2 * window + 5  # longer than any timestamp the window still accepts
+        return True
+
+
+def verify_signed(get_key, headers, method: str, path: str, body: bytes) -> bool:
+    """Checks key id, timestamp window, signature over nonce + method + path + body, and that this exact request is new."""
+    key = get_key(headers.get("spg-key-id", ""))
+    sig, nonce = headers.get("spg-signature", ""), headers.get("spg-nonce", "")
+    return bool(key and len(nonce) >= 16) and check_signature(key, headers.get("spg-timestamp", ""), request_message(nonce, method, path, body), sig) \
+        and first_use(sig)
+
+
+def verify_internal(keyring: Keyring, headers, method: str, path: str, body: bytes) -> bool:
+    return verify_signed(keyring.get, headers, method, path, body)
 
 
 # ---------------------------------------------------------------- ECDSA P-256 reply signatures (acquirer and bank)
@@ -182,3 +227,19 @@ def load_or_create_ec(path: str):
     with open(path, "wb") as f:
         f.write(ec_private_to_pem(k))
     return k
+
+
+class PinnedKey:
+    """A public key read from a file that was put in place when the system was set up (never fetched over the network,
+    so nobody in the middle can swap it). Read lazily, so the service that publishes it may start a moment later."""
+
+    def __init__(self, path: str):
+        self.path, self._pem = path, None
+
+    def pem(self) -> str:
+        if self._pem is None:
+            if not os.path.exists(self.path):
+                raise RuntimeError(f"pinned public key file {self.path} is missing")
+            with open(self.path) as f:
+                self._pem = f.read()
+        return self._pem

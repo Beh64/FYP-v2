@@ -10,7 +10,7 @@ FROM python:3.11-slim
 WORKDIR /srv/api
 COPY infra/requirements-api.txt /tmp/req.txt
 RUN pip install --no-cache-dir -r /tmp/req.txt && useradd -m spg \
- && mkdir -p /run/spg-secrets && chown spg /run/spg-secrets   # the shared secrets volume copies this owner on first use
+ && mkdir -p /run/spg-secrets /run/acquirer && chown spg /run/spg-secrets /run/acquirer   # the shared secrets volume copies this owner on first use
 COPY common/spgcommon /srv/common/spgcommon
 COPY api/app /srv/api/app
 COPY --from=web /web/dist /srv/web/dist

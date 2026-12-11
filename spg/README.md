@@ -12,7 +12,7 @@ spg/
   web/           React + TypeScript + Vite single-page app (checkout, portals, consoles, receipt verifier)
   common/        spgcommon: HMAC signing, sealing, key ring, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
-  tests/         smoke_test.py: plays every actor against a running stack (228 checks)
+  tests/         smoke_test.py: plays every actor against a running stack (248 checks)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
@@ -44,7 +44,7 @@ Then open **<http://localhost:8003>** (the demo store) and follow "Your first pa
 ./run_dev.sh stop
 ```
 
-Come back later with `source .venv/bin/activate` and `./run_dev.sh start` from the `spg` folder (the `pip install` and `npm` steps are one-time). For a clean slate run `./run_dev.sh stop && rm -rf .run`, then start again.
+Come back later with `source .venv/bin/activate` and `./run_dev.sh start` from the `spg` folder (the `pip install` and `npm` steps are one-time). For a clean slate run `./run_dev.sh stop && rm -rf .run demo_store/data`, then start again.
 
 **Windows:** use Git Bash or WSL, and a Python from python.org. If `./run_dev.sh stop` leaves a port busy, close the Git Bash window. The script was written to work in Git Bash but was only tested on Linux.
 
@@ -105,19 +105,19 @@ Then open <http://localhost:8003> and follow "Your first payment" above. The por
 
 Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 8003.
 
-**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, and see `infra/TESTING.md` for the exact steps (addresses, ports, and copying the sealed key ring file `service_hmac.json` from VM 1 to VM 2).
+**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, and see `infra/TESTING.md` for the exact steps (addresses, ports, and copying two files once from VM 1 to VM 2: the sealed key ring `service_hmac.json` and the acquirer's public key `acquirer_public.pem`). Later service-key rotations reach the vault by themselves.
 
-**What was checked.** The application was tested on SQLite and on a real PostgreSQL 16 server (including two database users) with `tests/smoke_test.py`. The one-machine Compose run was checked by hand on macOS with Docker Desktop (containers, Nginx, payment, webhook, step-up, rate limit). **Not run:** the 2-VM layout, and the Nginx access-log change made after that run. Step-by-step checks are in `infra/TESTING.md`.
+**What was checked.** The application was tested on SQLite and on a real PostgreSQL 16 server (including two database users) with `tests/smoke_test.py`. A service-key rotation with the vault keeping its own copy of the key file (as on VM 2) was checked by hand. The one-machine Compose run was checked by hand on macOS with Docker Desktop (containers, Nginx, payment, webhook, step-up, rate limit). **Not run:** the 2-VM layout, and the Nginx access-log change made after that run. Step-by-step checks are in `infra/TESTING.md`.
 
 ## Tests
 
 ```bash
 ./run_dev.sh start
-python tests/smoke_test.py          # 228 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
+python tests/smoke_test.py          # 248 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
 ./run_dev.sh stop
 ```
 
-Run it only against the no-Docker stack. Behind Nginx every request would look like one shopper, and the test edits the database directly. The test creates its own users, merchants and payments, and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. Use `rm -rf .run` for a clean slate afterwards. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
+Run it only against the no-Docker stack. Behind Nginx every request would look like one shopper, and the test edits the database directly. The test creates its own users, merchants and payments, and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. Use `rm -rf .run demo_store/data` for a clean slate afterwards. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
 
 ## Demo accounts
 
@@ -146,23 +146,26 @@ Default rules: amount over S$1,000 +30, same card more than 3 times in 10 min +3
 | Try this in the demo store | Score | Result |
 |---|---|---|
 | Coffee beans, 4242 card | 10 | Paid |
-| Espresso machine (S$1,299), any approved SG card | 40 | Step-up: code is emailed (guest) or comes from the authenticator (signed-in customer) |
+| Espresso machine (S$1,299), an approved SG card this email has not paid with yet | 40 | Step-up: code is emailed (guest) or comes from the authenticator (signed-in customer) |
 | Espresso machine, 4000 0000 0000 0101 | 60 | HELD: appears in the analyst console |
 | Espresso machine, same US card four more times in 10 minutes | 85+ | BLOCKED |
 
-The shopper never sees scores or reasons. Merchants and analysts do.
+The shopper never sees scores or reasons. Merchants and analysts do. A card that already paid successfully with the same email is not "new", so the same Espresso machine purchase then scores 30 and goes straight through.
 
 ## How the main pieces behave
 
 - **Merchant API.** `POST /v1/payments` with headers `SPG-Key` (key id), `SPG-Timestamp`, `SPG-Signature` = HMAC-SHA256(key, `timestamp.METHOD.path-with-query.body`) where key = SHA-256(secret) as hex; 5-minute window; an exact copy of a signed POST is refused; optional `Idempotency-Key`. SPG stores only the hash (note: the hash is the HMAC key, so protect spg_db). See `demo_store/app/main.py` for a complete client.
 - **Webhooks.** Header `SPG-Signature: t=<ts>,v1=<hmac>`. Retries after 1 min, 5 min, 30 min, 2 h and 6 h (`WEBHOOK_DELAY_SCALE` shortens them for demos).
 - **Card data.** Only spg-vault sees a card number. The browser sends it from an iframe on the vault origin; spg-api gets a token. Each card has its own data key, wrapped by a versioned master key (RFC 3394). The master key is sealed with `VAULT_SEALING_SECRET`, which only the vault host needs (the app host has `SEALING_SECRET` instead). The CVC lives in memory for 60 seconds.
-- **Internal calls** between services are HMAC-signed with a versioned key ring in a shared, sealed file. The acquirer's replies carry an ECDSA signature and echo the request nonce.
+- **Internal calls** from spg-api to spg-vault are HMAC-SHA256-signed with a versioned service key (kept in a sealed file). The signature covers the timestamp, a random nonce, the method, the path and the body; the vault refuses anything older than 5 minutes, a signature made for another path, and an exact copy of a request it has already seen. When an administrator rotates or revokes the service key, spg-api hands the new key list to the vault first and only then starts using it; if the vault cannot be reached, nothing changes.
+- **The acquirer is an outside party.** The vault signs its requests to the acquirer with a separate key (`ACQUIRER_KEY`), the same way, and the acquirer never gets SPG's sealing secret or service key. The acquirer's replies and the bank's QR callbacks carry an ECDSA signature that SPG checks against a **pinned** public key: the file `acquirer_public.pem`, put in place at set-up (`ACQUIRER_PUBLIC_KEY_FILE`), never downloaded at run time.
+- **Card tokens** from the checkout frame are single-use and work for 15 minutes (`CARD_TOKEN_MINUTES`). Only saved cards reuse a token.
 - **Receipts** are signed with Ed25519; `/verify` checks them. Rotating a key keeps old receipts valid; revoking it makes them "not genuine".
 - **Audit log** rows each hash the row before; the admin "Verify chain" button recomputes the chain.
 - **Sessions** are cookies stored (hashed) in `spg_db`; state-changing browser calls need the `X-Requested-With` header (CSRF defence). A session ends after 15 minutes without activity (`SESSION_IDLE_MINUTES`) and never lasts more than 8 hours (`SESSION_HOURS`). Screens that refresh themselves, such as the review console, do not count as activity.
 - **Lockout and recovery.** Five wrong sign-in attempts lock an account for 15 minutes and email its owner. An administrator can remove the authenticator of someone who lost both phone and recovery codes (Admin > Users > Reset MFA); that person then sets up a new one at the next sign-in.
-- **Held payments** nobody decides on expire after 7 days (`HELD_REVIEW_DAYS`) and the shopper is emailed. Refunds of S$500 or more ask the merchant for an authenticator code (`REFUND_MFA_CENTS`).
+- **Held payments** nobody decides on expire after 7 days (`HELD_REVIEW_DAYS`) and the shopper is emailed. In the merchant dashboard, a refund that brings the total refunded on a payment to S$500 or more asks for an authenticator code (`REFUND_MFA_CENTS`), so splitting a large refund into small ones does not avoid it.
+- **Concurrent changes.** Every change to a payment locks its row first (analyst decisions, refunds, checkout, expiry, reconciliation), so two people or programs acting on the same payment at the same moment cannot both succeed. The smoke test has an analyst and an administrator decide the same case at once.
 
 ## Settings
 
@@ -181,4 +184,6 @@ Sandbox only. What is not built, and what a reader should know:
   - The webhook address filter resolves the host name before sending, and the HTTP client resolves it again (DNS rebinding could bypass it). `ALLOW_PRIVATE_WEBHOOKS=1` is set in the demo and Compose files and must be `0` in production.
   - The audit chain proves edits and deletions, but someone with full database control could rewrite the whole chain. Production would copy the latest hash to a separate store.
   - Registration reports that an email address is already in use, because authenticator setup starts straight away.
+  - spg-worker runs as **one** copy. Its jobs (emails, webhook retries, reconciliation) are not claimed row by row, so two workers would send some things twice. spg-api can run as several copies once `REDIS_URL` is set.
+  - Replayed internal calls are remembered in the memory of the vault and the acquirer, which is why each runs as one process.
 - **Production settings** also need real secrets, HTTPS (`SECURE_COOKIES=1`), `SEED_DEMO=0`.
