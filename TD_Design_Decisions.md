@@ -257,8 +257,8 @@ Method: every URS use case and PRD requirement was traced to the code and the te
 
 ## Diagram layout (12 December 2026, later)
 
-**Sequence diagrams (Figures 13-20)** are now drawn whole, with every participant in one fixed row, and then cut between messages when they do not fit one page. Every continuation page repeats the same participant header, so each lifeline keeps the same position from page to page (before, each page listed only the participants it used, so the columns moved). Figure 14 fits one page; the others take two or three pages ("page k of n" in the caption). Step numbers are unchanged. Text size on the page: 7.3 to 9.5 pt, except Figures 15 and 20, which have 14 participants each and come out at about 6 pt; fitting them larger would mean dropping participants.
+**Sequence diagrams (Figures 13-20)** are now drawn whole, with every participant in one fixed row, and then cut between messages when they do not fit one page. Every continuation page repeats the same participant header, so each lifeline keeps the same position from page to page (before, each page listed only the participants it used, so the columns moved). Figures 13 and 14 fit one page (Figure 13 at about 6 pt, by choice); the others take two or three pages ("page k of n" in the caption). Step numbers are unchanged. Text size on the page: 7.3 to 9.5 pt, except Figures 15 and 20, which have 14 participants each and come out at about 6 pt; fitting them larger would mean dropping participants.
 
 **ERDs (Figures 28-30)** are regenerated from the current models (api/app/models.py, vault/app/main.py). The old Figure 28 still showed the removed `saved_cards` table. Long tables (`payments`) are shown in two halves so the diagrams fit a landscape page.
 
-**All figures** are sized so the picture and its caption are on the same page (checked on every page of the PDF). TD v2.5.
+**All figures** are sized so the picture and its caption are on the same page (checked on every page of the PDF). TD v2.5; v2.6 puts Figure 13 on one page.
