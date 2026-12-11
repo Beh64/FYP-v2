@@ -271,3 +271,7 @@ Fixed:
 - TD: the user-roles table still said customers can "save cards"; ENC-07 pointed to a "Table 6.11" that does not exist (now 6.11.1); a page break before a heading that already starts a new page (Word shows a blank page); an empty spacer after a full-page table. TD v2.7.
 - App privacy notice said a payment record holds the card expiry; it holds brand, last four digits, country and a keyed fingerprint, and the expiry stays in the vault. Manual Figure 6 retaken.
 - User Manual: the Contents entry "1. Introduction" linked to the Document Control heading; a blank page after the revision table and another between sections 3 and 4 (empty spacer paragraphs after full-page tables, and a page break before a heading). Manual v1.5, 59 pages.
+
+## Wireframes from the prototype (12 December 2026, evening)
+
+The TD wireframes (Figures 34-49) had been drawn by hand and had drifted from the built screens (for example the checkout note still offered saved cards). They are now made from the running prototype: each screen is rendered with a grey wireframe stylesheet, framed in a browser outline, with yellow notes on the design choices. Figure 48 shows the admin merchants page with the audit log and keys screens beside it; Figure 49 shows the checkout, step-up and outcome pages at 360 px. TD, User Manual and README also checked for the same test cards (14, matching the vault's allow-list), demo accounts and ports. TD v2.8.
