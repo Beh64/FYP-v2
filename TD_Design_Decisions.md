@@ -254,3 +254,11 @@ Method: every URS use case and PRD requirement was traced to the code and the te
 | Trivy, Vitest, Playwright, pytest, UptimeRobot, the CI/CD figure | No (tools, not requirements) | Removed |
 
 **Documents:** TD v2.4 (6.1, 6.2 with a new Figure 3, Figure 4 labels, 6.10, 6.11.1 rows, 9.1, new 9.2 "Deferred for the Prototype" table replacing the CI/CD figure, 5.x rows). Figure 31 also corrected: the vault master key and the receipt key are sealed by two different secrets. README, `.env.example` and `infra/TESTING.md` (Part B now checks the vault's isolation on one machine). Not run here: Docker Compose (images cannot be downloaded in this environment).
+
+## Diagram layout (12 December 2026, later)
+
+**Sequence diagrams (Figures 13-20)** are now drawn whole, with every participant in one fixed row, and then cut between messages when they do not fit one page. Every continuation page repeats the same participant header, so each lifeline keeps the same position from page to page (before, each page listed only the participants it used, so the columns moved). Figure 14 fits one page; the others take two or three pages ("page k of n" in the caption). Step numbers are unchanged. Text size on the page: 7.3 to 9.5 pt, except Figures 15 and 20, which have 14 participants each and come out at about 6 pt; fitting them larger would mean dropping participants.
+
+**ERDs (Figures 28-30)** are regenerated from the current models (api/app/models.py, vault/app/main.py). The old Figure 28 still showed the removed `saved_cards` table. Long tables (`payments`) are shown in two halves so the diagrams fit a landscape page.
+
+**All figures** are sized so the picture and its caption are on the same page (checked on every page of the PDF). TD v2.5.
