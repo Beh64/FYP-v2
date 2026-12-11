@@ -231,3 +231,5 @@ Method: every URS use case and PRD requirement was traced to the code and the te
 | Rate-limit check and increment are not atomic. | Yes. | The hit is recorded and counted in one Redis MULTI/EXEC transaction (in memory: under a lock). | Smoke test: 12 password-reset requests at once against a limit of 5: exactly 5 pass. |
 
 **Documents:** TD v2.3 (6.11, 6.11.1 rows for signed merchant requests, internal calls, MFA, rate limits; API description; 271-step test). User Manual v1.3 (4.10.6 text; new API keys screenshot and authenticator prompt screenshot; revision record). Smoke test: 271 checks, passing on SQLite and PostgreSQL 16.
+
+**Page layout (both documents):** Word's standard "Normal" margins on every page (2.54 cm all round, header and footer 1.25 cm). The pages with wide diagrams stay landscape, now with the same margins, so the sequence diagrams keep readable text; their pictures were scaled to the new text area (at most about 7% smaller).
