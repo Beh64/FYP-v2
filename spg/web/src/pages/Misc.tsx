@@ -55,7 +55,7 @@ export function Privacy() {
       <div className="card"><h3>What SPG collects</h3>
         <ul>
           <li><b>Account:</b> name, email address, a password hash (Argon2id, never the password), an authenticator secret (stored encrypted) and recovery codes (stored hashed).</li>
-          <li><b>Payments:</b> amount, merchant, order reference, status, the email address you give at checkout, the card brand, last four digits and expiry. The card number itself is kept only in a separate vault, encrypted, and is never shown or logged.</li>
+          <li><b>Payments:</b> amount, merchant, order reference, status, the email address you give at checkout, the card brand, last four digits and country, and a card fingerprint (a keyed hash, used to spot the same card again). The card number and expiry are kept only in a separate vault, the number encrypted; the card number is never shown or logged.</li>
           <li><b>Security records:</b> your IP address, browser name and sign-in times (to list your sessions and spot fraud), and an audit log of important actions.</li>
         </ul></div>
       <div className="card"><h3>Why</h3>

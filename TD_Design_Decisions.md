@@ -262,3 +262,12 @@ Method: every URS use case and PRD requirement was traced to the code and the te
 **ERDs (Figures 28-30)** are regenerated from the current models (api/app/models.py, vault/app/main.py). The old Figure 28 still showed the removed `saved_cards` table. Long tables (`payments`) are shown in two halves so the diagrams fit a landscape page.
 
 **All figures** are sized so the picture and its caption are on the same page (checked on every page of the PDF). TD v2.5; v2.6 puts Figure 13 on one page.
+
+## Error check (12 December 2026, evening)
+
+Checked: smoke test (271 passed, SQLite), pyflakes, TypeScript and web build, `docker compose config`, server logs (no 500s or tracebacks), every figure/table/section reference, every Contents entry against its heading and page, every caption against its picture's page, blank pages, the numbers in the TD against the code (timeouts, limits, retry schedule), and the screens' text for removed features.
+
+Fixed:
+- TD: the user-roles table still said customers can "save cards"; ENC-07 pointed to a "Table 6.11" that does not exist (now 6.11.1); a page break before a heading that already starts a new page (Word shows a blank page); an empty spacer after a full-page table. TD v2.7.
+- App privacy notice said a payment record holds the card expiry; it holds brand, last four digits, country and a keyed fingerprint, and the expiry stays in the vault. Manual Figure 6 retaken.
+- User Manual: the Contents entry "1. Introduction" linked to the Document Control heading; a blank page after the revision table and another between sections 3 and 4 (empty spacer paragraphs after full-page tables, and a page break before a heading). Manual v1.5, 59 pages.
