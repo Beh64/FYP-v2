@@ -1,10 +1,10 @@
-"""Merchant dashboard API (role MERCHANT): overview, transactions, refunds, API keys, webhooks, fraud rules, security health."""
+"""Merchant dashboard API (role MERCHANT): overview, transactions, refunds, API keys, webhooks, fraud rules, team list."""
 import csv, io, secrets
 from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from spgcommon.crypto import seal, sha256_hex, unseal
@@ -37,25 +37,6 @@ def row(p: Payment, ra: RiskAssessment | None) -> dict:
     return d
 
 
-def health(db: Session, m: Merchant) -> list[dict]:
-    team = db.scalars(select(User).where(User.merchant_id == m.id)).all()
-    mfa_on = sum(1 for u in team if u.mfa_enrolled)
-    items = [{"ok": mfa_on == len(team), "text": f"MFA is on for {mfa_on}/{len(team)} team members"}]
-    live = [k for k in db.scalars(select(ApiKey).where(ApiKey.merchant_id == m.id, ApiKey.mode == "LIVE", ApiKey.status == "ACTIVE"))]
-    for k in live:
-        age = (now() - k.created_at).days
-        items.append({"ok": age < 90, "text": f"Live API key {k.id[:14]}… is {age} days old" + ("" if age < 90 else ": rotate it")})
-    eps = db.scalars(select(WebhookEndpoint).where(WebhookEndpoint.merchant_id == m.id, WebhookEndpoint.status == "ACTIVE")).all()
-    items.append({"ok": bool(eps), "text": "A webhook endpoint is set up" if eps else "No webhook endpoint yet: you will not get payment updates"})
-    failed = db.scalar(select(func.count()).select_from(WebhookDelivery).join(WebhookEndpoint, WebhookEndpoint.id == WebhookDelivery.endpoint_id)
-                       .where(WebhookEndpoint.merchant_id == m.id, WebhookDelivery.status == "FAILED"))
-    items.append({"ok": not failed, "text": "All webhooks were delivered" if not failed else f"{failed} webhook deliveries failed"})
-    fl = db.scalar(select(func.count()).select_from(audit.AuditEvent).where(audit.AuditEvent.action == "auth.login_failed", audit.AuditEvent.target.in_([u.id for u in team]),
-                                                                      audit.AuditEvent.ts >= (now() - timedelta(hours=24)).isoformat(timespec="seconds")))
-    items.append({"ok": not fl, "text": "No failed logins in 24 h" if not fl else f"{fl} failed logins in 24 h"})
-    return items
-
-
 @router.get("/overview")
 def overview(days: int = 7, db: Session = Depends(get_db), user: User = Depends(M)):
     m = merchant_of(db, user)
@@ -64,13 +45,11 @@ def overview(days: int = 7, db: Session = Depends(get_db), user: User = Depends(
     ras = db.scalars(select(RiskAssessment).join(Payment, Payment.id == RiskAssessment.payment_id).where(Payment.merchant_id == m.id, RiskAssessment.created_at >= since)).all()
     recent = db.scalars(select(Payment).where(Payment.merchant_id == m.id).order_by(Payment.created_at.desc()).limit(8)).all()
     rm = risk_map(db, [p.id for p in recent])
-    items = health(db, m)
     return {"merchant": {"id": m.id, "name": m.name, "status": m.status}, "days": days,
             "kpis": {"volume_cents": sum(p.amount_cents - p.refunded_cents for p in ps if p.status in ("SUCCEEDED", "REFUNDED") or p.refunded_cents),
                      "payments": len(ps), "held": sum(p.status == "HELD" for p in ps), "blocked": sum(p.status == "BLOCKED" for p in ps),
-                     "stepup_rate": round(100 * sum(r.band == "STEP_UP" for r in ras) / len(ras), 1) if ras else 0.0,
-                     "security_score": round(100 * sum(i["ok"] for i in items) / len(items))},
-            "recent": [row(p, rm.get(p.id)) for p in recent], "health": items}
+                     "stepup_rate": round(100 * sum(r.band == "STEP_UP" for r in ras) / len(ras), 1) if ras else 0.0},
+            "recent": [row(p, rm.get(p.id)) for p in recent]}
 
 
 @router.get("/transactions")
@@ -133,10 +112,6 @@ def refund(pid: str, body: RefundBody, db: Session = Depends(get_db), user: User
     r = payments.refund(db, p, body.amount_cents, f"user:{user.id}")
     return {"id": r.id, "status": r.status}
 
-
-@router.post("/ledger/verify")
-def ledger_verify(db: Session = Depends(get_db), user: User = Depends(M)):
-    return audit.verify_chain(db)
 
 
 # ------------------------------------------------------------------ API keys

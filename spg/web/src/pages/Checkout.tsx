@@ -44,8 +44,6 @@ export default function Checkout() {
 function PayForm({ co, base, t, onUpdate }: any) {
   const [email, setEmail] = useState(co.email || '')
   const [tab, setTab] = useState<'CARD' | 'QR'>('CARD')
-  const [saved, setSaved] = useState<string>(co.saved_cards[0]?.id ?? 'new')
-  const [save, setSave] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -72,11 +70,7 @@ function PayForm({ co, base, t, onUpdate }: any) {
     setError(''); setBusy(true)
     try {
       let body: any = { t, email, method: tab }
-      if (tab === 'CARD') {
-        if (saved !== 'new' && co.saved_cards.length) body.saved_card_id = saved
-        else body.card_token = (await tokenise()).token
-        body.save_card = save
-      }
+      if (tab === 'CARD') body.card_token = (await tokenise()).token  // a fresh, single-use token for this payment
       onUpdate(await api(`${base}/pay`, { body }))
     } catch (x: any) { setError(typeof x === 'string' ? x : x.message) } finally { setBusy(false) }
   }
@@ -87,20 +81,13 @@ function PayForm({ co, base, t, onUpdate }: any) {
       <input id="email" type="email" style={{ maxWidth: 340 }} value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
       <div className="tabs"><button className={tab === 'CARD' ? 'on' : ''} onClick={() => setTab('CARD')}>Card</button><button className={tab === 'QR' ? 'on' : ''} onClick={() => setTab('QR')}>Pay by QR</button></div>
       {tab === 'CARD' ? (<>
-        {co.saved_cards.length > 0 && (<div className="mt">
-          {co.saved_cards.map((c: any) => <div className="inline" key={c.id}><input type="radio" id={c.id} checked={saved === c.id} onChange={() => setSaved(c.id)} /><label htmlFor={c.id}>{c.label} (expires {c.exp})</label></div>)}
-          <div className="inline"><input type="radio" id="newcard" checked={saved === 'new'} onChange={() => setSaved('new')} /><label htmlFor="newcard">Use a new card</label></div>
-        </div>)}
-        {(saved === 'new' || !co.saved_cards.length) && (<>
           <p className="small">The card box comes from spg-vault, a different origin. Your card number goes straight to the vault; this page and spg-api only receive a token.</p>
           <div className="frame"><iframe ref={frame} title="Card details" src={`${co.vault_url}/vault/fields?origin=${encodeURIComponent(location.origin)}`} /></div>
-          {co.user?.role === 'CUSTOMER' && <div className="inline"><input id="sv" type="checkbox" checked={save} onChange={e => setSave(e.target.checked)} /><label htmlFor="sv">Save this card to my account</label></div>}
           <p className="small">Sandbox: only the published test cards below work. Use any future expiry (for example 12/30) and any 3-digit code (4 digits for American Express).</p>
           <details className="small"><summary>Show the test cards</summary>
             <table><thead><tr><th>Card number</th><th>Type</th><th>What happens</th></tr></thead>
               <tbody>{TEST_CARDS.map(([n, ty, res]) => <tr key={n}><td className="mono" style={{ whiteSpace: 'nowrap', wordBreak: 'normal' }}>{n}</td><td>{ty}</td><td>{res}</td></tr>)}</tbody></table>
           </details>
-        </>)}
       </>) : (<p className="small">You will get a QR code. Scan it with your phone camera or open the simulated bank page. This is a simulated payment: no real money moves.</p>)}
       <Err e={error} />
       <p className="small mt">By paying you agree that SPG uses your details as described in the <Link to="/privacy" target="_blank">privacy notice</Link>.</p>

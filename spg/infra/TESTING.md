@@ -43,7 +43,7 @@ Stop with `docker compose down` (keeps data) or `docker compose down -v` (delete
 |---|---|
 | `port is already allocated` | The no-Docker stack is still running: `./run_dev.sh stop`. |
 | Build stops at `npm ci` or `pip install` | No internet from Docker, or a proxy. |
-| `PermissionError` in `spg-vault` or `spg-api` logs about `/run/spg-secrets` | The secrets volume ownership (Dockerfiles) is wrong. Send me the log line. |
+| `PermissionError` in `acquirer-sim` logs about `/run/acquirer` | The acquirer volume ownership (Dockerfiles) is wrong. Send the log line. |
 | `502 Bad Gateway` | A service behind Nginx is not up yet or crashed: `docker compose logs spg-api`. |
 | Card box stays blank on the checkout page | `docker compose logs nginx spg-vault`, and the browser console. |
 | `password authentication failed` in the API log | The volume was created with different passwords: `docker compose down -v`, then `up` again. |
@@ -53,17 +53,15 @@ Stop with `docker compose down` (keeps data) or `docker compose down -v` (delete
 You need two machines (or two VMs) that can reach each other, Docker on both, and this repository on both. Browse from VM 1 itself (or through an SSH tunnel), because the URLs in the configuration use `localhost`.
 
 1. **On VM 1**, in `spg/infra/.env` set `COMPOSE_PROFILES=app`, `VAULT_HOST=<VM 2 address>` and `VAULT_PORT=8101`. Delete the `VAULT_SEALING_SECRET` line from this file (only VM 2 should hold it). Run `docker compose up --build -d`. Card payments will fail until VM 2 is up.
-2. **Copy two files once** from VM 1 to VM 2: the key ring file (the service key that signs calls from spg-api to the vault) and the acquirer's public key (the vault pins it to check the acquirer's signed replies). Later service-key rotations reach VM 2 by themselves; the public key changes only if the acquirer's key pair is replaced.
+2. **Copy the acquirer's public key once** from VM 1 to VM 2 (the vault pins it to check the acquirer's signed replies; it changes only if the acquirer's key pair is replaced):
    ```bash
    # on VM 1
-   docker run --rm -v spg_secrets:/s alpine cat /s/service_hmac.json > service_hmac.json
    docker run --rm -v spg_acquirer:/a alpine cat /a/acquirer_public.pem > acquirer_public.pem
-   # copy both files to VM 2, then on VM 2
-   docker volume create spg_secrets && docker volume create spg_acquirer
-   docker run --rm -v spg_secrets:/s -v "$PWD":/in alpine sh -c "cp /in/service_hmac.json /s/ && chown 1000:1000 /s/service_hmac.json"
+   # copy the file to VM 2, then on VM 2
+   docker volume create spg_acquirer
    docker run --rm -v spg_acquirer:/a -v "$PWD":/in alpine sh -c "cp /in/acquirer_public.pem /a/ && chown 1000:1000 /a/acquirer_public.pem"
    ```
-3. **On VM 2**, in `.env` set `COMPOSE_PROFILES=vault`, `ACQUIRER_HOST=<VM 1 address>` and `ACQUIRER_PORT=8102`. Use the **same** `SEALING_SECRET` (it opens the shared service-key file), `ACQUIRER_KEY` (the vault signs its requests to the acquirer with it), `FINGERPRINT_SECRET`, `VAULT_DB_PASSWORD` and `VAULT_POSTGRES_PASSWORD` as VM 1. Set `VAULT_SEALING_SECRET` **only on VM 2** (it seals the vault master key, so VM 1 must not have it). Run `docker compose up --build -d`.
+3. **On VM 2**, in `.env` set `COMPOSE_PROFILES=vault`, `ACQUIRER_HOST=<VM 1 address>` and `ACQUIRER_PORT=8102`. Use the **same** `SERVICE_KEY` (spg-api signs its calls to the vault with it) and `ACQUIRER_KEY` (the vault signs its requests to the acquirer with it) as VM 1, and the same `FINGERPRINT_SECRET`, `VAULT_DB_PASSWORD` and `VAULT_POSTGRES_PASSWORD`. Set `VAULT_SEALING_SECRET` **only on VM 2** (it seals the vault master key, so VM 1 must not have it), and delete `SEALING_SECRET` from VM 2's `.env` (only the app VM needs it). Run `docker compose up --build -d`.
 4. **Firewall:** VM 2 should accept port 8101 only from VM 1. VM 1 should accept port 8102 only from VM 2 and ports 8080, 8001 and 8002 from users.
 
 | # | Check | Expected result |
@@ -75,8 +73,8 @@ You need two machines (or two VMs) that can reach each other, Docker on both, an
 | 4 | `curl -i http://<VM 2 address>:8101/internal/keys` from VM 1 | `401` (the vault refuses unsigned calls). |
 | 5 | On VM 2: `docker compose down`, then try a card payment on VM 1 | A clear "card vault is not reachable" error and no crash on VM 1. QR payments still work. |
 | 6 | On VM 2: `docker compose up -d` again, then pay | Works again. |
-| 7 | Admin console > Keys > Rotate the service HMAC key, then pay a card payment | Works. On VM 2, `docker run --rm -v spg_secrets:/s alpine cat /s/service_hmac.json` shows the new version as ACTIVE. |
-| 8 | Stop VM 2, then rotate the service HMAC key again | Refused ("card vault is not reachable"); the key list on VM 1 is unchanged. |
+| 7 | On VM 2: `grep -E "^SEALING_SECRET" .env` | No match. VM 2 holds only its own secrets. |
+| 8 | Admin console > Keys > Rotate the vault master key | Works; the new version is listed. The vault on VM 2 re-wraps every card's data key. |
 
 ## What to send back
 

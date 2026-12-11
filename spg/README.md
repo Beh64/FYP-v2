@@ -10,9 +10,9 @@ spg/
   acquirer_sim/  Simulated Acquirer + Simulated Bank (external actors): card scenarios, signed replies, QR bank page
   demo_store/    Demo Coffee Store: a pretend merchant that uses the signed /v1 API and webhooks (not part of SPG)
   web/           React + TypeScript + Vite single-page app (checkout, portals, consoles, receipt verifier)
-  common/        spgcommon: HMAC signing, sealing, key ring, ECDSA helpers shared by the services
+  common/        spgcommon: HMAC request signing, sealing, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
-  tests/         smoke_test.py: plays every actor against a running stack (248 checks)
+  tests/         smoke_test.py: plays every actor against a running stack (247 checks)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
@@ -105,15 +105,15 @@ Then open <http://localhost:8003> and follow "Your first payment" above. The por
 
 Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 8003.
 
-**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, and see `infra/TESTING.md` for the exact steps (addresses, ports, and copying two files once from VM 1 to VM 2: the sealed key ring `service_hmac.json` and the acquirer's public key `acquirer_public.pem`). Later service-key rotations reach the vault by themselves.
+**One host, two VMs.** The TD shows the vault on its own VM. Run the `app` profile on VM 1 and the `vault` profile on VM 2, and see `infra/TESTING.md` for the exact steps (addresses, ports, the secrets each VM gets, and copying the acquirer's public key `acquirer_public.pem` once from VM 1 to VM 2).
 
-**What was checked.** The application was tested on SQLite and on a real PostgreSQL 16 server (including two database users) with `tests/smoke_test.py`. A service-key rotation with the vault keeping its own copy of the key file (as on VM 2) was checked by hand. The one-machine Compose run was checked by hand on macOS with Docker Desktop (containers, Nginx, payment, webhook, step-up, rate limit). **Not run:** the 2-VM layout, and the Nginx access-log change made after that run. Step-by-step checks are in `infra/TESTING.md`.
+**What was checked.** The application was tested on SQLite and on a real PostgreSQL 16 server (including two database users) with `tests/smoke_test.py`. The one-machine Compose run was checked by hand on macOS with Docker Desktop (containers, Nginx, payment, webhook, step-up, rate limit). **Not run:** the 2-VM layout, and the Nginx access-log change made after that run. Step-by-step checks are in `infra/TESTING.md`.
 
 ## Tests
 
 ```bash
 ./run_dev.sh start
-python tests/smoke_test.py          # 248 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
+python tests/smoke_test.py          # 247 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
 ./run_dev.sh stop
 ```
 
@@ -157,10 +157,10 @@ The shopper never sees scores or reasons. Merchants and analysts do. A card that
 - **Merchant API.** `POST /v1/payments` with headers `SPG-Key` (key id), `SPG-Timestamp`, `SPG-Signature` = HMAC-SHA256(key, `timestamp.METHOD.path-with-query.body`) where key = SHA-256(secret) as hex; 5-minute window; an exact copy of a signed POST is refused; optional `Idempotency-Key`. SPG stores only the hash (note: the hash is the HMAC key, so protect spg_db). See `demo_store/app/main.py` for a complete client.
 - **Webhooks.** Header `SPG-Signature: t=<ts>,v1=<hmac>`. Retries after 1 min, 5 min, 30 min, 2 h and 6 h (`WEBHOOK_DELAY_SCALE` shortens them for demos).
 - **Card data.** Only spg-vault sees a card number. The browser sends it from an iframe on the vault origin; spg-api gets a token. Each card has its own data key, wrapped by a versioned master key (RFC 3394). The master key is sealed with `VAULT_SEALING_SECRET`, which only the vault host needs (the app host has `SEALING_SECRET` instead). The CVC lives in memory for 60 seconds.
-- **Internal calls** from spg-api to spg-vault are HMAC-SHA256-signed with a versioned service key (kept in a sealed file). The signature covers the timestamp, a random nonce, the method, the path and the body; the vault refuses anything older than 5 minutes, a signature made for another path, and an exact copy of a request it has already seen. When an administrator rotates or revokes the service key, spg-api hands the new key list to the vault first and only then starts using it; if the vault cannot be reached, nothing changes.
+- **Internal calls** from spg-api to spg-vault are HMAC-SHA256-signed with one service key (`SERVICE_KEY`, a deployment secret that spg-api, spg-worker and spg-vault share; the same key signs the checkout link). The signature covers the timestamp, a random nonce, the method, the path and the body; the vault refuses anything older than 5 minutes, a signature made for another path, and an exact copy of a request it has already seen. To change the key, set a new value on both VMs and restart. The vault never gets the app's `SEALING_SECRET`.
 - **The acquirer is an outside party.** The vault signs its requests to the acquirer with a separate key (`ACQUIRER_KEY`), the same way, and the acquirer never gets SPG's sealing secret or service key. The acquirer's replies and the bank's QR callbacks carry an ECDSA signature that SPG checks against a **pinned** public key: the file `acquirer_public.pem`, put in place at set-up (`ACQUIRER_PUBLIC_KEY_FILE`), never downloaded at run time.
-- **Card tokens** from the checkout frame are single-use and work for 15 minutes (`CARD_TOKEN_MINUTES`). Only saved cards reuse a token.
-- **Receipts** are signed with Ed25519; `/verify` checks them. Rotating a key keeps old receipts valid; revoking it makes them "not genuine".
+- **Card tokens** from the checkout frame are single-use and work for 15 minutes (`CARD_TOKEN_MINUTES`). SPG keeps no cards to reuse: every payment asks for the card details.
+- **Managed keys.** An administrator can rotate or revoke two keys (Admin > Keys, with a fresh authenticator code): the receipt-signing key and the vault master key. Receipts are signed with Ed25519 and `/verify` checks them; rotating keeps old receipts valid, revoking makes them "not genuine". Rotating the master key re-wraps every card's data key.
 - **Audit log** rows each hash the row before; the admin "Verify chain" button recomputes the chain.
 - **Sessions** are cookies stored (hashed) in `spg_db`; state-changing browser calls need the `X-Requested-With` header (CSRF defence). A session ends after 15 minutes without activity (`SESSION_IDLE_MINUTES`) and never lasts more than 8 hours (`SESSION_HOURS`). Screens that refresh themselves, such as the review console, do not count as activity.
 - **Lockout and recovery.** Five wrong sign-in attempts lock an account for 15 minutes and email its owner. An administrator can remove the authenticator of someone who lost both phone and recovery codes (Admin > Users > Reset MFA); that person then sets up a new one at the next sign-in.
@@ -176,7 +176,7 @@ All settings are environment variables; see `api/app/config.py`, `infra/.env.exa
 Sandbox only. What is not built, and what a reader should know:
 
 - **Not built:** TLS and HTTPS certificates, a CI/CD pipeline, unit tests, load and penetration tests, passkeys, a machine-learning fraud model (rules only), a real acquirer, encrypted backups, data retention limits. The 2-VM layout has been written but not run. IP country is fixed to SG unless `TRUST_COUNTRY_HEADER=1` and a proxy sets `X-Client-Country`.
-- **Use cases:** the Technical Documentation (section 5.6) lists, for each of the 50 URS use cases, whether it is built, partly built or not built. Not built include team invitations and roles for merchants, administrator user creation and role changes, the guest refund or dispute page, fraud rule performance and rule proposals for analysts, and data retention settings.
+- **Kept to the fundamentals.** The prototype builds the core security controls and leaves some URS features as design only: saved cards, a merchant security-health dashboard, team invitations and roles for merchants, administrator user creation and role changes, the guest refund or dispute page, fraud rule performance and rule proposals for analysts, and data retention settings. The Technical Documentation (5.3 and 5.5) lists what is built.
 - **Security limits:**
   - The merchant API secret is stored as its SHA-256 hash, and that hash is the signing key, so a copy of `spg_db` would let someone sign requests. Production would use per-merchant public keys.
   - The master key is sealed with a secret in an environment variable. Production would use a KMS or HSM.

@@ -61,7 +61,6 @@ function Overview() {
   const nav = useNavigate()
   const { data, error, reload } = useLoad<any>('/api/merchant/overview')
   const [open, setOpen] = useState<string | null>(null)
-  const [ledger, setLedger] = useState<any>(null)
   usePoll(reload, 5000)
   if (!data) return <Err e={error} />
   const k = data.kpis
@@ -72,19 +71,13 @@ function Overview() {
       <div className="kpi"><div className="k">Payments</div><div className="v">{k.payments}</div></div>
       <div className="kpi"><div className="k">Held / Blocked</div><div className="v">{k.held} / {k.blocked}</div></div>
       <div className="kpi"><div className="k">Step-up rate</div><div className="v">{k.stepup_rate}%</div></div>
-      <div className="kpi"><div className="k">Security score</div><div className="v">{k.security_score} / 100</div></div>
     </div>
-    <div className="row">
-      <div className="card" style={{ flex: 2, minWidth: 480 }}><h3>Recent transactions</h3>
+    <div className="card"><h3>Recent transactions</h3>
         <table><thead><tr><th>Time</th><th>ID</th><th>Amount</th><th>Card</th><th>Risk</th><th>Status</th></tr></thead>
           <tbody>{data.recent.map((p: any) => <tr key={p.id} className="click" onClick={() => setOpen(p.id)}><td>{when(p.time)}</td><td>{p.id}</td><td>{money(p.amount_cents)}</td><td>{p.card_label}</td><td>{p.risk ?? '–'}</td><td><Pill s={p.status} /></td></tr>)}</tbody></table>
         <p className="small">Click a row to see the reasons behind its risk score.</p>
         <div className="gap mt"><button onClick={() => nav('/merchant/transactions')}>View all</button>
-          <a className="btn" href="/api/merchant/transactions.csv">Export CSV (masked)</a>
-          <button onClick={async () => setLedger(await api('/api/merchant/ledger/verify', { body: {} }))}><Ok /> Verify ledger</button></div>
-        {ledger && <div className={ledger.ok ? 'okbox' : 'err'}>{ledger.ok ? `Chain verified: ${ledger.entries} entries, no gaps.` : `Broken at entry ${ledger.broken_at}: ${ledger.reason}`}</div>}
-      </div>
-      <div className="card"><h3>Security health</h3>{data.health.map((h: any, i: number) => <div key={i} style={{ margin: '6px 0' }}>{h.ok ? <Ok /> : <b>!</b>} {h.text}</div>)}</div>
+          <a className="btn" href="/api/merchant/transactions.csv">Export CSV (masked)</a></div>
     </div>
     {open && <Detail id={open} onClose={() => setOpen(null)} onChange={reload} />}
   </>)

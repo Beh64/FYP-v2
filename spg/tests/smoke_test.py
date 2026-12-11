@@ -125,7 +125,7 @@ def next_pan():
 def pay(shopper: httpx.Client, p, t, pan=None, email=None, method="CARD", country=None, ip=None, **extra):
     email = email or f"shopper-{secrets.token_hex(3)}@example.com"
     body = {"t": t, "email": email, "method": method, **extra}
-    if method == "CARD" and "saved_card_id" not in extra and "card_token" not in extra:
+    if method == "CARD" and "card_token" not in extra:
         body["card_token"] = tokenise(pan or next_pan())
     h = {"X-Forwarded-For": ip or f"10.{secrets.randbelow(250)}.{secrets.randbelow(250)}.{secrets.randbelow(250) + 1}"}  # a different shopper IP each time
     if country:
@@ -351,17 +351,16 @@ db_sql("update users set locked_until=null, failed_logins=0 where id='usr_admin'
 section("Customer portal")
 alex = login("alex@example.com")
 p, t = new_payment(1890)
-r = pay(alex, p, t, "5555555555554444", email="alex@example.com", save_card=True)
-check("signed-in shopper pays and saves the card", r.json()["status"] == "SUCCEEDED", r.text[:200])
-cards = alex.get("/api/customer/cards").json()
-check("saved card is listed (last four only)", any(c["last4"] == "4444" for c in cards))
+r = pay(alex, p, t, "5555555555554444", email="alex@example.com")
+check("signed-in shopper pays", r.json()["status"] == "SUCCEEDED", r.text[:200])
+check("the checkout keeps no cards to reuse (no saved cards)", "saved_cards" not in r.json())
 p, t = new_payment(1100)
-r = pay(alex, p, t, email="alex@example.com", saved_card_id=cards[0]["id"])
-check("paying with the saved card works", r.json()["status"] == "SUCCEEDED", r.text[:200])
+r = pay(alex, p, t, email="alex@example.com")
+check("a second payment needs the card details again", r.json()["status"] == "SUCCEEDED", r.text[:200])
 mine = alex.get("/api/customer/payments").json()
 check("payment history lists payments with receipts", len(mine) >= 2 and mine[0]["receipt"])
 check("customer cannot open merchant pages", alex.get("/api/merchant/overview").status_code == 403)
-check("report a problem removes the saved card", alex.post(f"/api/customer/payments/{mine[0]['id']}/report", json={"note": "not mine"}).json()["saved_cards_removed"] == 1)
+check("report a payment alerts the merchant", alex.post(f"/api/customer/payments/{mine[0]['id']}/report", json={"note": "not mine"}).json() == {"ok": True})
 
 section("Merchant dashboard")
 m = login("merchant@democoffee.example")
@@ -438,13 +437,12 @@ revoked = httpx.post(API + "/api/public/verify", headers={"X-Requested-With": "s
 check("receipts of a revoked key are reported as not genuine", not revoked["genuine"] and "revoked" in revoked["message"])
 r = admin.post("/api/backoffice/keys/rotate", json={"purpose": "MASTER", "mfa_code": totp(SECRETS["admin@spg.example"])})
 check("vault master key rotated (data keys re-wrapped)", r.status_code == 200, r.text)
-cards = login("alex@example.com").get("/api/customer/cards").json()
-r = admin.post("/api/backoffice/keys/rotate", json={"purpose": "SERVICE_HMAC", "mfa_code": totp(SECRETS["admin@spg.example"])})
-check("service HMAC key rotated", r.status_code == 200, r.text)
+check("the internal service key is not managed in the console (a deployment secret)",
+      admin.post("/api/backoffice/keys/rotate", json={"purpose": "SERVICE_HMAC", "mfa_code": totp(SECRETS["admin@spg.example"])}).status_code == 422)
 p, t = new_payment(1290)
 check("payments still work after all rotations", pay(shopper, p, t).json()["status"] == "SUCCEEDED")
 kl = admin.get("/api/backoffice/keys").json()
-check("key list shows versions and statuses for all three keys", {k["purpose"] for k in kl} >= {"RECEIPT_SIGNING", "SERVICE_HMAC", "MASTER"})
+check("key list shows versions and statuses for the receipt key and the vault master key", {k["purpose"] for k in kl} == {"RECEIPT_SIGNING", "MASTER"})
 apps = admin.get("/api/backoffice/merchants").json()
 _shop, _shop_name = new_merchant()
 apps = admin.get("/api/backoffice/merchants").json()
@@ -484,7 +482,6 @@ check("a PENDING merchant cannot make a LIVE key", book.post("/api/merchant/api-
 m2 = login("merchant@democoffee.example")
 r = m2.post(f"/api/merchant/transactions/{p['id']}/refund", json={"amount_cents": 500})
 check("portal refund works", r.status_code == 200, r.text)
-check("ledger verify from the merchant portal", m2.post("/api/merchant/ledger/verify", json={}).json()["ok"])
 # customer receipts
 alex = login("alex@example.com")
 mine = alex.get("/api/customer/payments").json()
@@ -762,9 +759,9 @@ check("the vault's own secret can", _opened_with_vault_secret)
 
 section("Fixes from the December review: concurrent decisions, internal calls, acquirer key, card tokens")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "common"))
-from spgcommon.crypto import Keyring, ec_sign, new_ec_key, signed_headers  # noqa: E402
+from spgcommon.crypto import SERVICE_KID, ec_sign, new_ec_key, service_key, signed_headers  # noqa: E402
 RUN = os.path.join(os.path.dirname(__file__), "..", ".run")
-ring = Keyring(os.path.join(RUN, "secrets", "service_hmac.json"), os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me"))
+SKEY = service_key(os.getenv("SERVICE_KEY", "dev-service-key-change-me"))
 an2, ad2 = login("analyst@spg.example"), login("admin@spg.example")
 
 # --- two staff members decide the same held card payment at the same moment: exactly one decision may apply
@@ -792,16 +789,16 @@ check("two decisions on one case at the same moment: one applies, the other is r
 # --- internal calls: method and path are signed, every request carries a nonce, and an exact copy is refused
 tok = tokenise(next_pan())
 body = json.dumps({"token": tok}).encode()
-h = signed_headers(*ring.active(), "POST", "/internal/card_info", body)
+h = signed_headers(SERVICE_KID, SKEY, "POST", "/internal/card_info", body)
 check("a signed internal call works once", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 200)
 check("... and the same signed bytes sent again are refused", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 401)
-h = signed_headers(*ring.active(), "POST", "/internal/status", body)
+h = signed_headers(SERVICE_KID, SKEY, "POST", "/internal/status", body)
 check("a signature made for one internal path is refused on another", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 401)
-h = signed_headers(*ring.active(), "POST", "/internal/card_info", body)
+h = signed_headers(SERVICE_KID, SKEY, "POST", "/internal/card_info", body)
 h.pop("SPG-Nonce")
 check("an internal call without a nonce is refused", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 401)
 rb = json.dumps({"payment_ref": "pay_x", "amount_cents": 100, "nonce": "n" * 16}).encode()
-check("the acquirer refuses a call signed with SPG's service key", httpx.post(BANK + "/refund", content=rb, headers=signed_headers(*ring.active(), "POST", "/refund", rb)).status_code == 401)
+check("the acquirer refuses a call signed with SPG's service key", httpx.post(BANK + "/refund", content=rb, headers=signed_headers(SERVICE_KID, SKEY, "POST", "/refund", rb)).status_code == 401)
 check("the vault refuses a call signed with the acquirer's key", httpx.post(VAULT + "/internal/card_info", content=body,
       headers=signed_headers("acquirer", os.getenv("ACQUIRER_KEY", "dev-acquirer-key-change-me").encode(), "POST", "/internal/card_info", body)).status_code == 401)
 
@@ -813,19 +810,22 @@ try:
 except OSError:
     _env = "unknown"
 if _env != "unknown":
-    check("the acquirer process does not have SPG's sealing secret", "SEALING_SECRET=" not in _env.replace("VAULT_SEALING_SECRET=", ""))
+    _vars = [v.split("=", 1)[0] for v in _env.split("\0")]
+    check("the acquirer process has neither SPG's sealing secret nor its service key", "SEALING_SECRET" not in _vars and "SERVICE_KEY" not in _vars)
 check("the acquirer's folder holds only its own keys", sorted(os.listdir(os.path.join(RUN, "acquirer"))) == ["acquirer_ec.pem", "acquirer_public.pem"])
 check("the acquirer no longer hands out its public key over the network", httpx.get(BANK + "/.well-known/acquirer-key").status_code == 404)
 _fake = {"token": "x" * 20, "payment_ref": "pay_x", "amount_cents": 100, "status": "APPROVED", "nonce": "n", "ts": int(time.time())}
 check("a bank callback signed with any other key is refused", httpx.post(API + "/api/bank/callback", json={"payload": _fake, "signature": ec_sign(new_ec_key(), _fake)}).status_code == 401)
 
-# --- service-key changes are handed to the vault first; it refuses a list that is not sound
-kl = json.dumps({"versions": [dict(v, status="ACTIVE") for v in json.load(open(ring.path))["versions"]]}).encode()
-check("the vault refuses a service-key list with more than one active key",
-      httpx.post(VAULT + "/internal/service-keys", content=kl, headers=signed_headers(*ring.active(), "POST", "/internal/service-keys", kl)).status_code == 422)
-r = ad2.post("/api/backoffice/keys/rotate", json={"purpose": "SERVICE_HMAC", "mfa_code": totp(SECRETS["admin@spg.example"])})
-p, t = new_payment(1500)
-check("after a service-key rotation the vault and spg-api still agree (a card payment works)", r.status_code == 200 and pay(shopper, p, t).json()["status"] == "SUCCEEDED")
+# --- the vault holds only its own secrets: the service key (shared with spg-api) and its sealing secret, never SEALING_SECRET
+h = signed_headers(SERVICE_KID, service_key("some-other-service-key"), "POST", "/internal/card_info", body)
+check("the vault refuses a call signed with a different service key", httpx.post(VAULT + "/internal/card_info", content=body, headers=h).status_code == 401)
+try:
+    with open(f"/proc/{open(os.path.join(RUN, 'vault.pid')).read().strip()}/environ", "rb") as f:
+        _venv = f.read().decode(errors="replace").split("\0")
+    check("the vault process does not have the app's SEALING_SECRET", not any(v.startswith("SEALING_SECRET=") for v in _venv))
+except OSError:
+    pass
 
 # --- card tokens typed in at the checkout pay once, within 15 minutes
 tok = tokenise(next_pan())

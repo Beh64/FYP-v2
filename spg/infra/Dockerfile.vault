@@ -2,7 +2,7 @@ FROM python:3.11-slim
 WORKDIR /srv/vault
 COPY infra/requirements-vault.txt /tmp/req.txt
 RUN pip install --no-cache-dir -r /tmp/req.txt && useradd -m spg \
- && mkdir -p /run/spg-secrets /run/acquirer && chown spg /run/spg-secrets /run/acquirer
+ && mkdir -p /run/acquirer && chown spg /run/acquirer
 COPY common/spgcommon /srv/common/spgcommon
 COPY vault/app /srv/vault/app
 ENV PYTHONPATH=/srv/common PYTHONUNBUFFERED=1

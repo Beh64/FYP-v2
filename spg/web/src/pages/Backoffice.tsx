@@ -94,13 +94,13 @@ function Keys() {
   const [err, setErr] = useState('')
   const [ok, setOk] = useState('')
   const run = async (path: string, body: any, why: string) => { setErr(''); setOk(''); try { const c = await ask(why); if (!c) return; const r = await api(path, { body: { ...body, mfa_code: c } }); setOk(r.version ? `New key version ${r.version} is active.` : 'Done.'); reload() } catch (x: any) { setErr(x.message) } }
-  const names: any = { RECEIPT_SIGNING: 'Receipt signing (Ed25519)', SERVICE_HMAC: 'Service HMAC (internal calls)', MASTER: 'Vault master key (KEK, wraps card data keys)' }
-  const purposes = ['RECEIPT_SIGNING', 'SERVICE_HMAC', 'MASTER']
+  const names: any = { RECEIPT_SIGNING: 'Receipt signing (Ed25519)', MASTER: 'Vault master key (KEK, wraps card data keys)' }
+  const purposes = ['RECEIPT_SIGNING', 'MASTER']
   return (<><h2>Keys</h2><Err e={err || error} />{ok && <div className="okbox">{ok}</div>}
     {purposes.map(p => <div className="card" key={p}><div className="between"><h3>{names[p]}</h3><button onClick={() => run('/api/backoffice/keys/rotate', { purpose: p }, `Rotate: ${names[p]}`)}>Rotate</button></div>
       <table><thead><tr><th>Version</th><th>Status</th><th>Created</th><th>Revoked</th><th></th></tr></thead><tbody>{data?.filter(k => k.purpose === p).map(k => <tr key={k.version}><td>{k.version}</td><td><Pill s={k.status} /></td><td>{when(k.created_at)}</td><td>{k.revoked_at ? when(k.revoked_at) : ''}</td>
         <td>{k.status !== 'REVOKED' && <button onClick={() => run('/api/backoffice/keys/revoke', { purpose: p, version: k.version }, `Revoke ${names[p]} ${k.version}.`)}>Revoke</button>}</td></tr>)}</tbody></table></div>)}
-    <p className="small">Rotation makes a new active version and keeps older ones for checking. Revoking an active key also makes a new one. Receipts signed by a revoked key are reported as not genuine.</p></>)
+    <p className="small">Rotation makes a new active version and keeps older ones for checking. Revoking an active key also makes a new one. Receipts signed by a revoked key are reported as not genuine. The key that signs calls between SPG's own services is a deployment secret (SERVICE_KEY), changed by setting a new value and restarting.</p></>)
 }
 
 function Defaults() {

@@ -1,4 +1,4 @@
-"""Shared crypto helpers: HMAC signing, sealing (AES-GCM), keyring file and ECDSA reply signatures."""
+"""Shared crypto helpers: HMAC request signing, sealing (AES-GCM) and ECDSA reply signatures."""
 import base64, hashlib, hmac, json, os, secrets, threading, time
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives import hashes, serialization
@@ -52,97 +52,14 @@ def unseal(sealing_secret: str, sealed: str) -> bytes:
     return AESGCM(_seal_key(sealing_secret)).decrypt(raw[:12], raw[12:], b"spg")
 
 
-# ---------------------------------------------------------------- service HMAC keyring (shared secrets volume)
-class Keyring:
-    """Versioned service HMAC keys kept in a sealed JSON file that every service can read."""
+# ---------------------------------------------------------------- service key (signs calls from spg-api to spg-vault)
+SERVICE_KID = "svc"
 
-    def __init__(self, path: str, sealing_secret: str):
-        self.path, self.secret, self._lock = path, sealing_secret, threading.Lock()
-        self._cache, self._mtime = [], 0.0
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        if not os.path.exists(path):
-            self._create_first()
 
-    def _load(self):
-        m = os.path.getmtime(self.path)
-        if m != self._mtime:
-            with open(self.path) as f:
-                self._cache = json.load(f)["versions"]
-            self._mtime = m
-        return self._cache
-
-    def versions(self):
-        return [{k: v for k, v in x.items() if k != "sealed"} for x in self._load()]
-
-    def active(self):
-        for v in reversed(self._load()):
-            if v["status"] == "ACTIVE":
-                return v["id"], unseal(self.secret, v["sealed"])
-        raise RuntimeError("no active service key")
-
-    def get(self, kid: str):
-        for v in self._load():
-            if v["id"] == kid and v["status"] != "REVOKED":
-                return unseal(self.secret, v["sealed"])
-        return None
-
-    def _read(self):
-        with open(self.path) as f:
-            return json.load(f)["versions"]
-
-    def planned_rotation(self):
-        """The key list after a rotation, without saving it: spg-api first hands it to spg-vault, then saves it."""
-        versions = self._read()
-        for v in versions:
-            if v["status"] == "ACTIVE":
-                v["status"] = "RETIRED"
-        kid = f"hmac-v{len(versions) + 1}"
-        versions.append({"id": kid, "status": "ACTIVE", "created_at": int(time.time()),
-                         "sealed": seal(self.secret, secrets.token_bytes(32))})
-        return kid, versions
-
-    def planned_revoke(self, kid: str):
-        versions = self._read()
-        if not any(v["id"] == kid for v in versions):
-            raise ValueError("unknown key")
-        for v in versions:
-            if v["id"] == kid:
-                v["status"] = "REVOKED"
-        if not any(v["status"] == "ACTIVE" for v in versions):  # revoking the active key: a new one takes over at once
-            versions.append({"id": f"hmac-v{len(versions) + 1}", "status": "ACTIVE", "created_at": int(time.time()),
-                             "sealed": seal(self.secret, secrets.token_bytes(32))})
-        return versions
-
-    def replace(self, versions: list):
-        """Save a full key list (received from spg-api, or planned above). Every key must open with our sealing secret."""
-        for v in versions:
-            if v.get("status") not in ("ACTIVE", "RETIRED", "REVOKED") or not str(v.get("id", "")).startswith("hmac-v"):
-                raise ValueError("bad key entry")
-            unseal(self.secret, v["sealed"])
-        if sum(v["status"] == "ACTIVE" for v in versions) != 1:
-            raise ValueError("exactly one key must be active")
-        with self._lock:
-            self._write(versions)
-
-    def _create_first(self):
-        """Several services start at the same moment and all want the first key file. Exactly one of them wins:
-        each writes its own temporary file, then hard-links it into place, which fails if the file already exists."""
-        tmp = f"{self.path}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-        first = [{"id": "hmac-v1", "status": "ACTIVE", "created_at": int(time.time()), "sealed": seal(self.secret, secrets.token_bytes(32))}]
-        with open(tmp, "w") as f:
-            json.dump({"versions": first}, f)
-        try:
-            os.link(tmp, self.path)
-        except FileExistsError:
-            pass  # another service created it first; use theirs
-        finally:
-            os.remove(tmp)
-
-    def _write(self, versions):
-        tmp = f"{self.path}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-        with open(tmp, "w") as f:
-            json.dump({"versions": versions}, f)
-        os.replace(tmp, self.path)
+def service_key(secret: str) -> bytes:
+    """The one internal signing key, derived from SERVICE_KEY. It is a deployment secret: spg-api, spg-worker and spg-vault get
+    the same value, and it is changed by setting a new value on both machines and restarting them."""
+    return hashlib.sha256(b"spg-service:" + secret.encode()).digest()
 
 
 def request_message(nonce: str, method: str, path: str, body: bytes) -> bytes:
@@ -155,11 +72,6 @@ def signed_headers(kid: str, key: bytes, method: str, path: str, body: bytes) ->
     ts, nonce = int(time.time()), secrets.token_hex(12)
     return {"SPG-Key-Id": kid, "SPG-Timestamp": str(ts), "SPG-Nonce": nonce,
             "SPG-Signature": sign_body(key, ts, request_message(nonce, method, path, body)), "Content-Type": "application/json"}
-
-
-def internal_headers(keyring: Keyring, method: str, path: str, body: bytes) -> dict:
-    kid, key = keyring.active()
-    return signed_headers(kid, key, method, path, body)
 
 
 _seen: dict[str, float] = {}
@@ -186,9 +98,6 @@ def verify_signed(get_key, headers, method: str, path: str, body: bytes) -> bool
     return bool(key and len(nonce) >= 16) and check_signature(key, headers.get("spg-timestamp", ""), request_message(nonce, method, path, body), sig) \
         and first_use(sig)
 
-
-def verify_internal(keyring: Keyring, headers, method: str, path: str, body: bytes) -> bool:
-    return verify_signed(keyring.get, headers, method, path, body)
 
 
 # ---------------------------------------------------------------- ECDSA P-256 reply signatures (acquirer and bank)

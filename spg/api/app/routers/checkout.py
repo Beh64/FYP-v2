@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from .. import config, deps, kv, payments, security
 from ..db import get_db
-from ..models import Merchant, Payment, QrToken, Receipt, SavedCard, User, now
+from ..models import Merchant, Payment, QrToken, Receipt, User, now
 from ..security import client_ip, optional_user
 
 router = APIRouter(prefix="/api", tags=["checkout"])
@@ -29,11 +29,7 @@ def view(db: Session, p: Payment, user: User | None) -> dict:
            "vault_url": config.VAULT_PUBLIC_URL, "bank_url": config.BANK_PUBLIC_URL, "return_url": p.success_url or p.cancel_url,
            "cancel_url": p.cancel_url, "email": p.email or (user.email if user else ""),
            "card": f"{p.card_brand} •••• {p.card_last4}" if p.card_last4 else None, "auth_code": p.auth_code,
-           "user": {"email": user.email, "name": user.name, "role": user.role} if user else None,
-           "saved_cards": []}
-    if user and user.role == "CUSTOMER":
-        out["saved_cards"] = [{"id": c.id, "label": f"{c.brand} •••• {c.last4}", "exp": c.exp}
-                              for c in db.scalars(select(SavedCard).where(SavedCard.user_id == user.id))]
+           "user": {"email": user.email, "name": user.name, "role": user.role} if user else None}
     if p.status == "PENDING_STEPUP":
         out["stepup"] = {"kind": p.stepup_kind, "expires_in": max(0, int((p.stepup_expires - now()).total_seconds())),
                          "tries_left": max(0, 3 - p.stepup_tries), "email": security.mask_email(p.email or "")}
@@ -64,8 +60,6 @@ class Pay(BaseModel):
     email: str
     method: str = "CARD"
     card_token: str = ""
-    saved_card_id: str = ""
-    save_card: bool = False
 
 
 @router.post("/checkout/{pid}/pay")
@@ -78,14 +72,9 @@ def pay(pid: str, body: Pay, request: Request, db: Session = Depends(get_db), us
     import re
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", body.email.strip()):
         raise HTTPException(422, "Enter an email address for your receipt.")
-    saved = None
-    if body.saved_card_id:
-        saved = db.get(SavedCard, body.saved_card_id)
-        if not saved or not user or saved.user_id != user.id:
-            raise HTTPException(403, "That saved card is not available.")
     started = time.perf_counter()
     payments.submit(db, p, method=body.method, email=body.email, user=user, ip=client_ip(request), ip_country=deps.ip_country(request),
-                    card_token=body.card_token, saved_card=saved, save_card=body.save_card)
+                    card_token=body.card_token)
     deps.SCORING.append(time.perf_counter() - started)
     return view(db, p, user)
 

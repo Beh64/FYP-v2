@@ -7,9 +7,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from spgcommon.crypto import PinnedKey, b64, ec_verify, hmac_hex, sha256_hex, sign_body, unseal
+from spgcommon.crypto import SERVICE_KID, PinnedKey, b64, ec_verify, hmac_hex, sha256_hex, sign_body, unseal
 from . import audit, config, fraud, keys, security, vaultclient
-from .models import (to_epoch, Merchant, Payment, PaymentEvent, QrToken, Receipt, Refund, ReviewCase, SavedCard, User, WebhookDelivery,
+from .models import (to_epoch, Merchant, Payment, PaymentEvent, QrToken, Receipt, Refund, ReviewCase, User, WebhookDelivery,
                      WebhookEndpoint, now)
 
 TRANSITIONS = {
@@ -81,16 +81,14 @@ def webhook_headers(ep: WebhookEndpoint, body: str) -> dict:
 def checkout_token(p: Payment, minutes: int = 120) -> str:
     """Signed link that binds the payment and its amount. The first link a merchant gets lasts config.CHECKOUT_MINUTES (the URS says 30);
     the link emailed after a review approval keeps the longer default, because it is sent long after the original session."""
-    kid, key = vaultclient.keyring.active()
     exp = int(time.time()) + minutes * 60
-    return f"{exp}.{kid}.{hmac_hex(key, f'{p.id}.{p.amount_cents}.{exp}'.encode())}"
+    return f"{exp}.{SERVICE_KID}.{hmac_hex(vaultclient.KEY, f'{p.id}.{p.amount_cents}.{exp}'.encode())}"
 
 
 def check_checkout_token(p: Payment, token: str) -> None:
     try:
         exp, kid, sig = token.split(".")
-        key = vaultclient.keyring.get(kid)
-        good = key and int(exp) > time.time() and secrets.compare_digest(sig, hmac_hex(key, f"{p.id}.{p.amount_cents}.{exp}".encode()))
+        good = kid == SERVICE_KID and int(exp) > time.time() and secrets.compare_digest(sig, hmac_hex(vaultclient.KEY, f"{p.id}.{p.amount_cents}.{exp}".encode()))
     except Exception:
         good = False
     if not good:
@@ -118,23 +116,22 @@ def create_payment(db: Session, merchant: Merchant, mode: str, body: dict) -> Pa
 
 # ------------------------------------------------------------------ submit -> fraud decision
 def submit(db: Session, p: Payment, *, method: str, email: str, user: User | None, ip: str, ip_country: str,
-           card_token: str | None = None, saved_card: SavedCard | None = None, save_card: bool = False) -> Payment:
+           card_token: str | None = None) -> Payment:
     if p.status != "CREATED":
         raise HTTPException(409, "This payment has already been submitted.")
     if db.get(Merchant, p.merchant_id).status not in ("ACTIVE", "PENDING"):  # suspended or rejected after the payment was created
         raise HTTPException(409, "This merchant cannot take payments right now. Please return to the shop.")
     if method == "CARD":
-        token = saved_card.token if saved_card else card_token
+        token = card_token
         if not token:
             raise HTTPException(422, "Enter your card details first.")
         info = vaultclient.call("/internal/card_info", {"token": token})
-        if not saved_card:  # a token typed in at the checkout is single-use and short-lived; only saved cards are reused
-            used = db.scalars(select(Payment.id).where(Payment.card_token == token, Payment.id != p.id).limit(1)).first()
-            if used or time.time() - info.get("created", 0) > config.CARD_TOKEN_MINUTES * 60:
-                raise HTTPException(422, "Please enter your card details again.")
+        # A card token pays one payment, within 15 minutes of being created in the card frame. SPG keeps no reusable cards.
+        used = db.scalars(select(Payment.id).where(Payment.card_token == token, Payment.id != p.id).limit(1)).first()
+        if used or time.time() - info.get("created", 0) > config.CARD_TOKEN_MINUTES * 60:
+            raise HTTPException(422, "Please enter your card details again.")
         p.card_token, p.card_last4, p.card_brand = token, info["last4"], info["brand"]
         p.card_fingerprint, p.card_country = info["fingerprint"], info["country"]
-        p.save_card = bool(save_card and user and not saved_card)
     p.method, p.email, p.ip, p.ip_country = method, email.strip().lower(), ip, ip_country
     p.user_id = user.id if user and user.role == "CUSTOMER" else None
     try:
@@ -253,10 +250,6 @@ def succeed(db: Session, p: Payment, auth_code: str | None):
     p.auth_code = auth_code
     transition(db, p, "SUCCEEDED", "acquirer" if p.method == "CARD" else "bank", f"auth {auth_code}" if auth_code else "")
     r = issue_receipt(db, p)
-    if p.save_card and p.user_id and p.card_token:
-        info = vaultclient.call("/internal/card_info", {"token": p.card_token})
-        db.add(SavedCard(id="sc_" + secrets.token_hex(5), user_id=p.user_id, token=p.card_token, last4=info["last4"], brand=info["brand"],
-                         exp=info["exp"], fingerprint=info["fingerprint"]))
     if p.email:
         security.queue_email(db, p.email, f"Receipt {r.number}",
                              f"Thank you. Your payment of {money(p.amount_cents)} was successful.\nReceipt: {r.number}\nCheck it at {config.PUBLIC_URL}/verify\n"

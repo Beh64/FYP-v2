@@ -201,3 +201,17 @@ Method: every URS use case and PRD requirement was traced to the code and the te
 **Documents:** TD v2.1 (5.2, 5.5, 5.6 M9, 6.2, 6.11, 6.11.1 with a new "Signed internal calls" row). User Manual v1.1 (Verify ledger checks SPG's audit log, not a per-merchant chain; refund code; key rotation; fraud-band example; FAQ on repeated test cards; revision record). The manual PDF is rendered again from the Word file; the previous PDF was one page out of step with the Contents.
 
 **Not run here:** Docker Compose (images could not be downloaded in the review environment). The Compose and 2-VM changes (an `acquirer` volume, `ACQUIRER_KEY`, copying `acquirer_public.pem` once to VM 2) are written and should be checked with `infra/TESTING.md`.
+
+## Kept to the fundamentals (11 December 2026, later)
+
+**Rule used:** a preliminary build should show a few strong controls done properly, not many extras. Features that add code but no new security idea are moved to "design only" (TD 5.3, 5.5). The core stays: MFA and step-up, the card vault with envelope encryption, single-use card tokens, signed internal calls with replay refusal, signed acquirer replies with a pinned key, signed receipts, fraud scoring with analyst review, role checks, the audit log, sessions and devices.
+
+| Removed from the build | Why | Kept in the design |
+|---|---|---|
+| Saved cards (customer "Saved cards" page, "Save this card" at checkout, reuse of a token) | Every payment now enters the card once, so each card token pays one payment only, with no exception. One fewer path into the vault. | TD 5.3 "Design only"; URS row unchanged. |
+| Merchant extras: security score, Security health checklist, Verify ledger button | Dashboards about security, not security controls. The audit log and its admin view stay. | TD 5.3 "Design only". |
+| Rotating the internal service key from the admin console (versioned key ring, hand-over to the vault) | The hardest part to run across two VMs and the source of a fix in the last review. The key is now one deployment secret, `SERVICE_KEY`, changed by setting a new value and restarting. Admins still rotate the receipt-signing key and the vault master key. | TD 6.2, 6.11, Table 6.9. |
+
+**Other effects:** the vault no longer receives `SEALING_SECRET` at all (it gets only `SERVICE_KEY`, `ACQUIRER_KEY` and its own `VAULT_SEALING_SECRET`). The `secrets` volume and `SECRETS_DIR` are gone. Smoke test: 247 checks.
+
+**Documents:** TD v2.2: section 5.6 (use case coverage) removed with its Contents entry; normal Word layout (11 pt text, space after paragraphs, each main section on a new page, cover spread over the page, Contents on its own page); Figures 13 to 20 redrawn so no label is cramped, with long diagrams split over pages ("page k of n"); Figures 8, 31, 43, 44 and 48 updated for the removals. User Manual v1.2: Figures 27 (signed-in checkout), 35 (Saved cards) and 40 (Ledger verified) removed and the figures renumbered (55 now); new screenshots of My payments, Reporting a payment, Receipts, Security, Sessions and devices, Merchant overview and Keys; same normal Word layout.

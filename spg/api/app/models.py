@@ -154,7 +154,6 @@ class Payment(Base):
     stepup_kind: Mapped[str | None] = mapped_column(String(6), nullable=True)  # EMAIL TOTP
     stepup_expires: Mapped[datetime | None] = mapped_column(nullable=True)
     stepup_tries: Mapped[int] = mapped_column(Integer, default=0)
-    save_card: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = _t()
     updated_at: Mapped[datetime] = mapped_column(default=now, onupdate=now)
 
@@ -249,22 +248,10 @@ class AuditEvent(Base):
     hash: Mapped[str] = mapped_column(String(64))
 
 
-class SavedCard(Base):
-    __tablename__ = "saved_cards"
-    id: Mapped[str] = mapped_column(String(30), primary_key=True)
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
-    token: Mapped[str] = mapped_column(String(40))
-    last4: Mapped[str] = mapped_column(String(4))
-    brand: Mapped[str] = mapped_column(String(20))
-    exp: Mapped[str] = mapped_column(String(5))
-    fingerprint: Mapped[str] = mapped_column(String(64))
-    created_at: Mapped[datetime] = _t()
-
-
 class KeyVersion(Base):
     __tablename__ = "key_versions"
     id: Mapped[str] = mapped_column(String(30), primary_key=True)  # e.g. rcpt-v1, hmac-v2
-    purpose: Mapped[str] = mapped_column(String(20))  # RECEIPT_SIGNING SERVICE_HMAC
+    purpose: Mapped[str] = mapped_column(String(20))  # RECEIPT_SIGNING (the vault keeps its own master-key versions)
     status: Mapped[str] = mapped_column(String(8))  # ACTIVE RETIRED REVOKED
     public_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     sealed_private: Mapped[str | None] = mapped_column(Text, nullable=True)

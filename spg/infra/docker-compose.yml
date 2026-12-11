@@ -4,15 +4,13 @@
 #   VM 2 "vault": profile vault  spg-vault, vault-postgres (vault_db)
 # Everything on one machine:  COMPOSE_PROFILES=app,vault docker compose up --build   (the default in .env.example)
 # Two VMs: see "One host, two VMs" in ../README.md. In short: VM 1 gets COMPOSE_PROFILES=app, VAULT_HOST=<VM 2 address>,
-# VAULT_PORT=8101. VM 2 gets COMPOSE_PROFILES=vault, ACQUIRER_HOST=<VM 1 address>, ACQUIRER_PORT=8102, the same
-# SEALING_SECRET and ACQUIRER_KEY, and, copied once from VM 1: the sealed key ring file (volume "secrets", file service_hmac.json)
-# and the acquirer's public key (volume "acquirer", file acquirer_public.pem). Later service-key rotations reach VM 2 by themselves.
+# VAULT_PORT=8101. VM 2 gets COMPOSE_PROFILES=vault, ACQUIRER_HOST=<VM 1 address>, ACQUIRER_PORT=8102, the same SERVICE_KEY and
+# ACQUIRER_KEY, its own VAULT_SEALING_SECRET, and one file copied once from VM 1: the acquirer's public key (volume "acquirer").
+# VM 2 never gets SEALING_SECRET.
 name: spg
-x-secrets: &secrets
-  SEALING_SECRET: ${SEALING_SECRET:-dev-sealing-secret-change-me}
-  SECRETS_DIR: /run/spg-secrets
 x-api-env: &api-env
-  <<: *secrets
+  SEALING_SECRET: ${SEALING_SECRET:-dev-sealing-secret-change-me}   # seals MFA secrets, webhook secrets and the receipt key in spg_db
+  SERVICE_KEY: ${SERVICE_KEY:-dev-service-key-change-me}            # signs calls to spg-vault (the vault has the same value)
   DATABASE_URL: postgresql+psycopg://spg_app:${SPG_DB_PASSWORD:-spg_app_pw_change_me}@postgres:5432/spg_db
   REDIS_URL: redis://redis:6379/0
   VAULT_INTERNAL_URL: http://${VAULT_HOST:-spg-vault}:${VAULT_PORT:-8001}
@@ -47,7 +45,7 @@ services:
     profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.api }
     environment: *api-env
-    volumes: ["secrets:/run/spg-secrets", "acquirer:/run/acquirer:ro"]
+    volumes: ["acquirer:/run/acquirer:ro"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_started }
@@ -58,7 +56,7 @@ services:
     build: { context: .., dockerfile: infra/Dockerfile.api }
     command: ["python", "-m", "app.worker"]
     environment: *api-env
-    volumes: ["secrets:/run/spg-secrets", "acquirer:/run/acquirer:ro"]
+    volumes: ["acquirer:/run/acquirer:ro"]
     depends_on: [spg-api]
     networks: [internal]
 
@@ -66,7 +64,7 @@ services:
     profiles: [vault]
     build: { context: .., dockerfile: infra/Dockerfile.vault }
     environment:
-      <<: *secrets
+      SERVICE_KEY: ${SERVICE_KEY:-dev-service-key-change-me}         # checks calls from spg-api
       VAULT_DATABASE_URL: postgresql+psycopg://vault_app:${VAULT_DB_PASSWORD:-vault_app_pw_change_me}@vault-postgres:5432/vault_db
       ACQUIRER_URL: http://${ACQUIRER_HOST:-acquirer-sim}:${ACQUIRER_PORT:-8002}
       ALLOWED_PARENT_ORIGINS: http://localhost:8080
@@ -75,7 +73,7 @@ services:
       ACQUIRER_KEY: ${ACQUIRER_KEY:-dev-acquirer-key-change-me}       # signs the vault's requests to the acquirer
       ACQUIRER_PUBLIC_KEY_FILE: /run/acquirer/acquirer_public.pem     # pinned key for checking the acquirer's signed replies
       TRUST_PROXY: "1"
-    volumes: ["secrets:/run/spg-secrets", "acquirer:/run/acquirer:ro"]
+    volumes: ["acquirer:/run/acquirer:ro"]
     ports: ["8101:8001"]   # VM 1 reaches the vault here when it runs on its own VM (VAULT_PORT=8101). Allow only VM 1 in the firewall
     depends_on:
       vault-postgres: { condition: service_healthy }
@@ -142,4 +140,4 @@ services:
     networks: [internal]
 
 networks: { edge: {}, internal: {} }
-volumes: { pgdata: {}, vaultpg: {}, secrets: {}, acquirer: {} }
+volumes: { pgdata: {}, vaultpg: {}, acquirer: {} }

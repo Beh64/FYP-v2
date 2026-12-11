@@ -1,4 +1,4 @@
-"""Customer portal API (role CUSTOMER): payments, receipts, saved cards, security status, report a problem."""
+"""Customer portal API (role CUSTOMER): payments, receipts, security status, report a problem."""
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy import or_, select
@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, payments, security
 from ..db import get_db
-from ..models import Merchant, Payment, Receipt, SavedCard, User
+from ..models import Merchant, Payment, Receipt, User
 from ..security import Auth
 
 router = APIRouter(prefix="/api/customer", tags=["customer"])
@@ -51,22 +51,6 @@ def receipt_pdf(number: str, db: Session = Depends(get_db), user: User = Depends
     return Response(payments.receipt_pdf(r), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{number}.pdf"'})
 
 
-@router.get("/cards")
-def cards(db: Session = Depends(get_db), user: User = Depends(C)):
-    return [{"id": c.id, "brand": c.brand, "last4": c.last4, "exp": c.exp} for c in db.scalars(select(SavedCard).where(SavedCard.user_id == user.id))]
-
-
-@router.delete("/cards/{cid}")
-def delete_card(cid: str, db: Session = Depends(get_db), user: User = Depends(C)):
-    c = db.get(SavedCard, cid)
-    if not c or c.user_id != user.id:
-        raise HTTPException(404, "Card not found.")
-    db.delete(c)
-    audit.record(db, f"user:{user.id}", "card.removed", cid, {})
-    db.commit()
-    return {"ok": True}
-
-
 @router.get("/security")
 def sec(db: Session = Depends(get_db), user: User = Depends(C)):
     return {"totp": bool(security.totp_for(user.id, db)), "recovery_left": security.recovery_left(db, user.id), "passkey": "optional, not set up"}
@@ -81,14 +65,10 @@ def report(pid: str, body: Report, db: Session = Depends(get_db), user: User = D
     p = db.get(Payment, pid)
     if not p or not owns(user, p):
         raise HTTPException(404, "Payment not found.")
-    frozen = 0
-    for c in db.scalars(select(SavedCard).where(SavedCard.user_id == user.id, SavedCard.fingerprint == p.card_fingerprint)):
-        db.delete(c)
-        frozen += 1
-    audit.record(db, f"user:{user.id}", "payment.reported", p.id, {"note": body.note[:200], "saved_cards_removed": frozen})
+    audit.record(db, f"user:{user.id}", "payment.reported", p.id, {"note": body.note[:200]})
     payments.emit_event(db, p.merchant_id, "payment.reported", p)
     owner = db.scalars(select(User).where(User.merchant_id == p.merchant_id, User.role == "MERCHANT")).first()
     if owner:
         security.queue_email(db, owner.email, f"A customer reported payment {p.id}", f"A customer says they do not recognise payment {p.id}. Please check it in your dashboard.")
     db.commit()
-    return {"ok": True, "saved_cards_removed": frozen}
+    return {"ok": True}

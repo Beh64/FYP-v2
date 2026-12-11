@@ -16,14 +16,14 @@ from sqlalchemy import ForeignKey, LargeBinary, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from spgcommon import logscrub
-from spgcommon.crypto import Keyring, PinnedKey, ec_verify, hmac_hex, seal, signed_headers, unseal, verify_internal
+from spgcommon.crypto import SERVICE_KID, PinnedKey, ec_verify, hmac_hex, seal, service_key, signed_headers, unseal, verify_signed
 
 DATABASE_URL = os.getenv("VAULT_DATABASE_URL", "sqlite:///./data/vault.db")
-SEALING_SECRET = os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me")   # opens the shared service-key file (the vault must read it)
-# Seals the vault's master keys. Only the vault host has this value, so a break-in on the app host (which has SEALING_SECRET) does not
-# unlock the card database. When unset (plain dev run) the vault falls back to SEALING_SECRET.
-VAULT_SEALING_SECRET = os.getenv("VAULT_SEALING_SECRET") or SEALING_SECRET
-SECRETS_DIR = os.getenv("SECRETS_DIR", "./data/secrets")
+# Seals the vault's master keys. Only the vault host has this value, so a break-in on the app host does not unlock the card database.
+# The vault never gets the app's SEALING_SECRET.
+VAULT_SEALING_SECRET = os.getenv("VAULT_SEALING_SECRET", "dev-vault-sealing-secret-change-me")
+# Checks calls from spg-api (the same deployment secret as spg-api's SERVICE_KEY).
+SERVICE_KEY = service_key(os.getenv("SERVICE_KEY", "dev-service-key-change-me"))
 ACQUIRER_URL = os.getenv("ACQUIRER_URL", "http://127.0.0.1:8002")
 FINGERPRINT_SECRET = os.getenv("FINGERPRINT_SECRET", "dev-fingerprint-secret").encode()
 ALLOWED_PARENTS = [o for o in os.getenv("ALLOWED_PARENT_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if o]
@@ -37,7 +37,6 @@ if DATABASE_URL.startswith("sqlite"):
     os.makedirs("data", exist_ok=True)
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {})
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
-keyring = Keyring(os.path.join(SECRETS_DIR, "service_hmac.json"), SEALING_SECRET)
 
 
 class Base(DeclarativeBase):
@@ -203,7 +202,7 @@ async def create_token(request: Request):
 # ----------------------------------------------------------------- internal (HMAC-signed calls from spg-api)
 async def internal(request: Request) -> dict:
     raw = await request.body()
-    if not verify_internal(keyring, request.headers, request.method, request.url.path, raw):
+    if not verify_signed(lambda kid: SERVICE_KEY if kid == SERVICE_KID else None, request.headers, request.method, request.url.path, raw):
         raise HTTPException(401, "bad internal signature")
     return json.loads(raw or b"{}")
 
@@ -243,7 +242,7 @@ async def authorise(request: Request):
         exp = f"{c.exp_month:02d}/{str(c.exp_year)[2:]}"
     cvc, cvc_expires = _cvc.pop(d["token"], ("000", 0))
     if cvc_expires < time.time():
-        cvc = "000"  # the security code is gone after 60 s (saved cards and held payments are sandbox-only here)
+        cvc = "000"  # the security code is gone after 60 s (a held payment released later is sent without it; sandbox only)
     payload = {"pan": pan, "exp": exp, "cvc": cvc, "amount_cents": d["amount_cents"], "currency": d["currency"],
                "payment_ref": d["payment_ref"], "nonce": d["nonce"]}
     del pan
@@ -319,18 +318,6 @@ async def revoke(version: str, request: Request):
         k.status, k.revoked_at = "REVOKED", utcnow()
         db.commit()
     return {"revoked": version}
-
-
-@app.post("/internal/service-keys")
-async def service_keys(request: Request):
-    """spg-api rotated or revoked the service key: it sends the new key list (signed with the key that is still current),
-    and only saves it itself once the vault has it. On two VMs the vault keeps its own copy, so this keeps both in step."""
-    d = await internal(request)
-    try:
-        keyring.replace(d["versions"])
-    except Exception as e:
-        raise HTTPException(422, f"key list refused: {e.__class__.__name__}")
-    return {"ok": True}
 
 
 @app.get("/health")

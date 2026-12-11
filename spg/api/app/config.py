@@ -8,7 +8,7 @@ def env(name, default=""):
 
 DATABASE_URL = env("DATABASE_URL", "sqlite:///./data/spg.db")
 SEALING_SECRET = env("SEALING_SECRET", "dev-sealing-secret-change-me")
-SECRETS_DIR = env("SECRETS_DIR", "./data/secrets")
+SERVICE_KEY = env("SERVICE_KEY", "dev-service-key-change-me")    # signs calls to spg-vault; the vault has the same value
 REDIS_URL = env("REDIS_URL")                      # empty: counters kept in memory (single process only)
 VAULT_URL = env("VAULT_INTERNAL_URL", "http://127.0.0.1:8001")
 ACQUIRER_URL = env("ACQUIRER_INTERNAL_URL", "http://127.0.0.1:8002")
@@ -42,5 +42,5 @@ WEBHOOK_DELAYS = [60, 300, 1800, 7200, 21600]
 
 
 # Production guard: with secure cookies on (HTTPS), refuse to start on the built-in demo secrets.
-if SECURE_COOKIES and (SEALING_SECRET.startswith("dev-") or DEMO_KEY_SECRET.startswith("sk_test_demo")) and SEED_DEMO:
-    raise RuntimeError("Set SEALING_SECRET to a long random value and SEED_DEMO=0 before running with SECURE_COOKIES=1.")
+if SECURE_COOKIES and (SEALING_SECRET.startswith("dev-") or SERVICE_KEY.startswith("dev-") or (DEMO_KEY_SECRET.startswith("sk_test_demo") and SEED_DEMO)):
+    raise RuntimeError("Set SEALING_SECRET and SERVICE_KEY to long random values and SEED_DEMO=0 before running with SECURE_COOKIES=1.")
