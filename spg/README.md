@@ -12,7 +12,7 @@ spg/
   web/           React + TypeScript + Vite single-page app (checkout, portals, consoles, receipt verifier)
   common/        spgcommon: HMAC signing, sealing, key ring, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
-  tests/         smoke_test.py: plays every actor against a running stack (194 checks)
+  tests/         smoke_test.py: plays every actor against a running stack (228 checks)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
@@ -113,7 +113,7 @@ Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 800
 
 ```bash
 ./run_dev.sh start
-python tests/smoke_test.py          # 194 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
+python tests/smoke_test.py          # 228 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
 ./run_dev.sh stop
 ```
 
@@ -156,11 +156,13 @@ The shopper never sees scores or reasons. Merchants and analysts do.
 
 - **Merchant API.** `POST /v1/payments` with headers `SPG-Key` (key id), `SPG-Timestamp`, `SPG-Signature` = HMAC-SHA256(key, `timestamp.METHOD.path-with-query.body`) where key = SHA-256(secret) as hex; 5-minute window; an exact copy of a signed POST is refused; optional `Idempotency-Key`. SPG stores only the hash (note: the hash is the HMAC key, so protect spg_db). See `demo_store/app/main.py` for a complete client.
 - **Webhooks.** Header `SPG-Signature: t=<ts>,v1=<hmac>`. Retries after 1 min, 5 min, 30 min, 2 h and 6 h (`WEBHOOK_DELAY_SCALE` shortens them for demos).
-- **Card data.** Only spg-vault sees a card number. The browser sends it from an iframe on the vault origin; spg-api gets a token. Each card has its own data key, wrapped by a versioned master key (RFC 3394). The CVC lives in memory for 60 seconds.
+- **Card data.** Only spg-vault sees a card number. The browser sends it from an iframe on the vault origin; spg-api gets a token. Each card has its own data key, wrapped by a versioned master key (RFC 3394). The master key is sealed with `VAULT_SEALING_SECRET`, which only the vault host needs (the app host has `SEALING_SECRET` instead). The CVC lives in memory for 60 seconds.
 - **Internal calls** between services are HMAC-signed with a versioned key ring in a shared, sealed file. The acquirer's replies carry an ECDSA signature and echo the request nonce.
 - **Receipts** are signed with Ed25519; `/verify` checks them. Rotating a key keeps old receipts valid; revoking it makes them "not genuine".
 - **Audit log** rows each hash the row before; the admin "Verify chain" button recomputes the chain.
-- **Sessions** are cookies stored (hashed) in `spg_db`; state-changing browser calls need the `X-Requested-With` header (CSRF defence).
+- **Sessions** are cookies stored (hashed) in `spg_db`; state-changing browser calls need the `X-Requested-With` header (CSRF defence). A session ends after 15 minutes without activity (`SESSION_IDLE_MINUTES`) and never lasts more than 8 hours (`SESSION_HOURS`). Screens that refresh themselves, such as the review console, do not count as activity.
+- **Lockout and recovery.** Five wrong sign-in attempts lock an account for 15 minutes and email its owner. An administrator can remove the authenticator of someone who lost both phone and recovery codes (Admin > Users > Reset MFA); that person then sets up a new one at the next sign-in.
+- **Held payments** nobody decides on expire after 7 days (`HELD_REVIEW_DAYS`) and the shopper is emailed. Refunds of S$500 or more ask the merchant for an authenticator code (`REFUND_MFA_CENTS`).
 
 ## Settings
 
@@ -168,4 +170,15 @@ All settings are environment variables; see `api/app/config.py`, `infra/.env.exa
 
 ## Known limits
 
-Sandbox only. TLS is not set up, the 2-VM layout has not been run; unit tests, a CI pipeline and HTTPS certificates are planned, not built. No real acquirer, no PCI audit, no passkeys, no machine-learning fraud model (rules only), single-region and single-instance design, IP country is fixed to SG unless `TRUST_COUNTRY_HEADER=1` and a proxy sets `X-Client-Country`.
+Sandbox only. What is not built, and what a reader should know:
+
+- **Not built:** TLS and HTTPS certificates, a CI/CD pipeline, unit tests, load and penetration tests, passkeys, a machine-learning fraud model (rules only), a real acquirer, encrypted backups, data retention limits. The 2-VM layout has been written but not run. IP country is fixed to SG unless `TRUST_COUNTRY_HEADER=1` and a proxy sets `X-Client-Country`.
+- **Use cases:** the Technical Documentation (section 5.6) lists, for each of the 50 URS use cases, whether it is built, partly built or not built. Not built include team invitations and roles for merchants, administrator user creation and role changes, the guest refund or dispute page, fraud rule performance and rule proposals for analysts, and data retention settings.
+- **Security limits:**
+  - The merchant API secret is stored as its SHA-256 hash, and that hash is the signing key, so a copy of `spg_db` would let someone sign requests. Production would use per-merchant public keys.
+  - The master key is sealed with a secret in an environment variable. Production would use a KMS or HSM.
+  - The card security code is held in the vault's memory for 60 seconds, so a payment that waits for step-up is authorised without it (the simulator accepts that, a real acquirer would not). The vault therefore runs as one process.
+  - The webhook address filter resolves the host name before sending, and the HTTP client resolves it again (DNS rebinding could bypass it). `ALLOW_PRIVATE_WEBHOOKS=1` is set in the demo and Compose files and must be `0` in production.
+  - The audit chain proves edits and deletions, but someone with full database control could rewrite the whole chain. Production would copy the latest hash to a separate store.
+  - Registration reports that an email address is already in use, because authenticator setup starts straight away.
+- **Production settings** also need real secrets, HTTPS (`SECURE_COOKIES=1`), `SEED_DEMO=0`.

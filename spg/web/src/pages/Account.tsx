@@ -52,7 +52,10 @@ function ResetMfa() {
 
 export function Sessions() {
   const { data, error, reload } = useLoad<any[]>('/api/auth/sessions')
+  const others = data?.filter(s => !s.current).length ?? 0
   return (<><h2>Sessions & devices</h2><Err e={error} />
+    {others > 0 && <div className="gap" style={{ marginBottom: 12 }}><button onClick={async () => { await api('/api/auth/sessions', { method: 'DELETE' }); reload() }}>Sign out all other devices ({others})</button>
+      <span className="small">A session also ends after 15 minutes without activity.</span></div>}
     <div className="card"><table><thead><tr><th>Device</th><th>IP address</th><th>Signed in</th><th>Last seen</th><th></th></tr></thead>
       <tbody>{data?.map(s => <tr key={s.id}><td className="small" style={{ maxWidth: 300 }}>{s.user_agent || 'unknown'}</td><td>{s.ip}</td><td>{when(s.created)}</td><td>{when(s.last_seen)}</td>
         <td>{s.current ? <span className="pill ok">this device</span> : <button onClick={async () => { await api(`/api/auth/sessions/${s.id}`, { method: 'DELETE' }); reload() }}>Sign out</button>}</td></tr>)}</tbody></table></div></>)

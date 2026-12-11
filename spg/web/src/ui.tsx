@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { api } from './api'
+import { api, asBackground } from './api'
 
 export const Pill = ({ s, text }: { s: string; text?: string }) => <span className={'pill ' + s}>{text ?? s.replace('_', ' ')}</span>
 export const Err = ({ e }: { e: string }) => (e ? <div className="err" role="alert">{e}</div> : null)
@@ -18,7 +18,7 @@ export function useLoad<T>(path: string | null, deps: any[] = []) {
 export function usePoll(fn: () => void, ms: number, on = true) {
   const ref = useRef(fn)
   ref.current = fn
-  useEffect(() => { if (!on) return; const id = setInterval(() => ref.current(), ms); return () => clearInterval(id) }, [ms, on])
+  useEffect(() => { if (!on) return; const id = setInterval(() => asBackground(ref.current), ms); return () => clearInterval(id) }, [ms, on])
 }
 
 export function Countdown({ seconds }: { seconds: number }) {

@@ -25,7 +25,11 @@ TRUST_PROXY = env("TRUST_PROXY", "0") == "1"      # believe X-Forwarded-For (onl
 SEED_DEMO = env("SEED_DEMO", "1") == "1"
 DEMO_KEY_SECRET = env("DEMO_KEY_SECRET", "sk_test_demo_secret_do_not_use_in_production")
 
-SESSION_HOURS = int(env("SESSION_HOURS", "8"))
+SESSION_HOURS = int(env("SESSION_HOURS", "8"))                 # a signed-in session never lasts longer than this
+SESSION_IDLE_MINUTES = int(env("SESSION_IDLE_MINUTES", "15"))   # ... and ends after this long without the person doing anything
+CHECKOUT_MINUTES = int(env("CHECKOUT_MINUTES", "30"))              # how long the checkout link a merchant gets stays valid
+HELD_REVIEW_DAYS = int(env("HELD_REVIEW_DAYS", "7"))            # a held payment nobody decides on expires after this long
+REFUND_MFA_CENTS = int(env("REFUND_MFA_CENTS", "50000"))        # refunds of this size or more ask the merchant for an authenticator code (S$500)
 STEPUP_SECONDS = int(env("STEPUP_SECONDS", "300"))
 QR_SECONDS = int(env("QR_SECONDS", "300"))               # one QR code works for 5 minutes
 QR_PAYMENT_MINUTES = int(env("QR_PAYMENT_MINUTES", "30"))  # a QR payment waits this long for the shopper before it expires

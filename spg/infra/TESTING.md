@@ -52,7 +52,7 @@ Stop with `docker compose down` (keeps data) or `docker compose down -v` (delete
 
 You need two machines (or two VMs) that can reach each other, Docker on both, and this repository on both. Browse from VM 1 itself (or through an SSH tunnel), because the URLs in the configuration use `localhost`.
 
-1. **On VM 1**, in `spg/infra/.env` set `COMPOSE_PROFILES=app`, `VAULT_HOST=<VM 2 address>` and `VAULT_PORT=8101`. Run `docker compose up --build -d`. Card payments will fail until VM 2 is up.
+1. **On VM 1**, in `spg/infra/.env` set `COMPOSE_PROFILES=app`, `VAULT_HOST=<VM 2 address>` and `VAULT_PORT=8101`. Delete the `VAULT_SEALING_SECRET` line from this file (only VM 2 should hold it). Run `docker compose up --build -d`. Card payments will fail until VM 2 is up.
 2. **Copy the key ring file** (the shared key that signs calls between services) from VM 1 to VM 2:
    ```bash
    # on VM 1
@@ -61,13 +61,14 @@ You need two machines (or two VMs) that can reach each other, Docker on both, an
    docker volume create spg_secrets
    docker run --rm -v spg_secrets:/s -v "$PWD":/in alpine sh -c "cp /in/service_hmac.json /s/ && chown 1000:1000 /s/service_hmac.json"
    ```
-3. **On VM 2**, in `.env` set `COMPOSE_PROFILES=vault`, `ACQUIRER_HOST=<VM 1 address>` and `ACQUIRER_PORT=8102`. Use the **same** `SEALING_SECRET`, `FINGERPRINT_SECRET`, `VAULT_DB_PASSWORD` and `VAULT_POSTGRES_PASSWORD` as VM 1. Run `docker compose up --build -d`.
+3. **On VM 2**, in `.env` set `COMPOSE_PROFILES=vault`, `ACQUIRER_HOST=<VM 1 address>` and `ACQUIRER_PORT=8102`. Use the **same** `SEALING_SECRET` (it opens the shared service-key file), `FINGERPRINT_SECRET`, `VAULT_DB_PASSWORD` and `VAULT_POSTGRES_PASSWORD` as VM 1. Set `VAULT_SEALING_SECRET` **only on VM 2** (it seals the vault master key, so VM 1 must not have it). Run `docker compose up --build -d`.
 4. **Firewall:** VM 2 should accept port 8101 only from VM 1. VM 1 should accept port 8102 only from VM 2 and ports 8080, 8001 and 8002 from users.
 
 | # | Check | Expected result |
 |---|---|---|
 | 1 | Pay a card payment in the demo store on VM 1 | Succeeds. The card details went to VM 2. |
 | 2 | On VM 1: `docker compose exec postgres psql -U spg_app -d spg_db -c "\dt"` | No card tables. |
+| 2b | On VM 1: `grep VAULT_SEALING_SECRET .env` | No match. Only VM 2 knows the vault master-key secret. |
 | 3 | On VM 2: `docker compose exec vault-postgres psql -U vault_app -d vault_db -c "\dt"` | The vault tables are here. |
 | 4 | `curl -i http://<VM 2 address>:8101/internal/keys` from VM 1 | `401` (the vault refuses unsigned calls). |
 | 5 | On VM 2: `docker compose down`, then try a card payment on VM 1 | A clear "card vault is not reachable" error and no crash on VM 1. QR payments still work. |

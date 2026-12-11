@@ -121,10 +121,16 @@ def load_session(request: Request, db: Session):
     s = db.get(UserSession, sha256_hex(raw))
     if not s or s.revoked or s.expires_at < now():
         return None, None
+    if s.stage == "FULL" and s.last_seen < now() - timedelta(minutes=config.SESSION_IDLE_MINUTES):
+        return None, None  # nobody has used this session for too long
     user = db.get(User, s.user_id)
     if not user or user.status != "ACTIVE":
         return None, None
-    s.last_seen = now()
+    if request.headers.get("x-background") != "1" and (now() - s.last_seen).total_seconds() > 30:
+        # The person is doing something. Screens that refresh themselves (the review console) send X-Background and do not count.
+        # Saved here because most GET requests never commit; at most one write every 30 seconds per session.
+        s.last_seen = now()
+        db.commit()
     return s, user
 
 

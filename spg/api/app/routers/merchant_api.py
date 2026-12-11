@@ -55,7 +55,7 @@ async def create(request: Request, db: Session = Depends(get_db), c: Caller = De
                 raise HTTPException(422, "This Idempotency-Key was already used with a different request.")
             return json.loads(rec.response)
     p = payments.create_payment(db, c.merchant, c.key.mode, body)
-    out = {**payments.payment_dict(p), "checkout_url": f"{config.PUBLIC_URL}/checkout/{p.id}?t={payments.checkout_token(p)}"}
+    out = {**payments.payment_dict(p), "checkout_url": f"{config.PUBLIC_URL}/checkout/{p.id}?t={payments.checkout_token(p, config.CHECKOUT_MINUTES)}"}
     if idempotency_key:
         db.add(IdempotencyKey(id=f"{c.merchant.id}:{idempotency_key}", request_hash=sha256_hex(raw), response=json.dumps(out)))
     db.commit()

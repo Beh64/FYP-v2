@@ -69,6 +69,7 @@ services:
       ACQUIRER_URL: http://${ACQUIRER_HOST:-acquirer-sim}:${ACQUIRER_PORT:-8002}
       ALLOWED_PARENT_ORIGINS: http://localhost:8080
       FINGERPRINT_SECRET: ${FINGERPRINT_SECRET:-dev-fingerprint-secret}
+      VAULT_SEALING_SECRET: ${VAULT_SEALING_SECRET:-dev-vault-sealing-secret-change-me}   # seals the vault master keys; spg-api never gets this value
       TRUST_PROXY: "1"
     volumes: ["secrets:/run/spg-secrets"]
     ports: ["8101:8001"]   # VM 1 reaches the vault here when it runs on its own VM (VAULT_PORT=8101). Allow only VM 1 in the firewall

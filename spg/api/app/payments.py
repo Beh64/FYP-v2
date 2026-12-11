@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import httpx, qrcode, qrcode.image.svg
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from spgcommon.crypto import b64, ec_verify, hmac_hex, sha256_hex, sign_body, unseal
@@ -18,7 +18,7 @@ TRANSITIONS = {
     "PENDING_QR": {"SUCCEEDED", "FAILED", "EXPIRED"},
     "PROCESSING": {"SUCCEEDED", "FAILED", "UNKNOWN"},
     "UNKNOWN": {"SUCCEEDED", "FAILED"},
-    "HELD": {"PROCESSING", "PENDING_QR", "BLOCKED"},
+    "HELD": {"PROCESSING", "PENDING_QR", "BLOCKED", "EXPIRED"},
     "SUCCEEDED": {"REFUNDED"},
 }
 EVENT_FOR = {"SUCCEEDED": "payment.succeeded", "FAILED": "payment.failed", "HELD": "payment.held", "BLOCKED": "payment.blocked",
@@ -78,9 +78,11 @@ def webhook_headers(ep: WebhookEndpoint, body: str) -> dict:
 
 
 # ------------------------------------------------------------------ checkout session token (signed, bound to payment and expiry)
-def checkout_token(p: Payment, hours: int = 2) -> str:
+def checkout_token(p: Payment, minutes: int = 120) -> str:
+    """Signed link that binds the payment and its amount. The first link a merchant gets lasts config.CHECKOUT_MINUTES (the URS says 30);
+    the link emailed after a review approval keeps the longer default, because it is sent long after the original session."""
     kid, key = vaultclient.keyring.active()
-    exp = int(time.time()) + hours * 3600
+    exp = int(time.time()) + minutes * 60
     return f"{exp}.{kid}.{hmac_hex(key, f'{p.id}.{p.amount_cents}.{exp}'.encode())}"
 
 
@@ -116,6 +118,8 @@ def submit(db: Session, p: Payment, *, method: str, email: str, user: User | Non
            card_token: str | None = None, saved_card: SavedCard | None = None, save_card: bool = False) -> Payment:
     if p.status != "CREATED":
         raise HTTPException(409, "This payment has already been submitted.")
+    if db.get(Merchant, p.merchant_id).status not in ("ACTIVE", "PENDING"):  # suspended or rejected after the payment was created
+        raise HTTPException(409, "This merchant cannot take payments right now. Please return to the shop.")
     if method == "CARD":
         token = saved_card.token if saved_card else card_token
         if not token:
@@ -248,12 +252,14 @@ def succeed(db: Session, p: Payment, auth_code: str | None):
                          exp=info["exp"], fingerprint=info["fingerprint"]))
     if p.email:
         security.queue_email(db, p.email, f"Receipt {r.number}",
-                             f"Thank you. Your payment of {money(p.amount_cents)} was successful.\nReceipt: {r.number}\nCheck it at {config.PUBLIC_URL}/verify")
+                             f"Thank you. Your payment of {money(p.amount_cents)} was successful.\nReceipt: {r.number}\nCheck it at {config.PUBLIC_URL}/verify\n"
+                             f"If you do not recognise this payment, report it: {config.PUBLIC_URL}/customer (sign in, then press Report next to the payment).")
 
 
 # ------------------------------------------------------------------ signed receipts
 def issue_receipt(db: Session, p: Payment) -> Receipt:
-    n = len(db.scalars(select(Receipt.number)).all()) + 1
+    audit.lock(db)  # numbers come from a count: take the global lock first so two payments cannot pick the same number
+    n = db.scalar(select(func.count()).select_from(Receipt)) + 1
     number = f"SPG-R-{n:06d}"
     kv, key = keys.active_receipt_key(db)
     m = db.get(Merchant, p.merchant_id)
@@ -457,6 +463,15 @@ def expire_stale(db: Session):
         q.state = "EXPIRED"  # the code dies after 5 minutes; the payment itself keeps waiting and the shopper can ask for a new code
     for p in db.scalars(select(Payment).where(Payment.status == "PENDING_QR", Payment.updated_at < t - timedelta(minutes=config.QR_PAYMENT_MINUTES))):
         transition(db, p, "EXPIRED", "system", "no QR payment within the waiting time")
+    for p in db.scalars(select(Payment).where(Payment.status == "HELD", Payment.updated_at < t - timedelta(days=config.HELD_REVIEW_DAYS))):
+        case = db.scalars(select(ReviewCase).where(ReviewCase.payment_id == p.id, ReviewCase.status == "OPEN")).first()
+        if case:
+            case.status, case.reason, case.decided_at = "EXPIRED", f"no decision within {config.HELD_REVIEW_DAYS} days", t
+        transition(db, p, "EXPIRED", "system", f"no review decision within {config.HELD_REVIEW_DAYS} days")
+        if p.email:
+            security.queue_email(db, p.email, "Your payment expired",
+                                 f"Your payment of {money(p.amount_cents)} was not decided within {config.HELD_REVIEW_DAYS} days, so it has expired and nothing was charged. "
+                                 "You can try again with the merchant.")
     for p in db.scalars(select(Payment).where(Payment.status == "CREATED", Payment.created_at < t - timedelta(hours=2))):
         transition(db, p, "EXPIRED", "system", "never submitted")
     db.commit()

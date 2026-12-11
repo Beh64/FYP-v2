@@ -20,7 +20,7 @@ export function Analyst() {
   return (
     <div className="content" style={{ maxWidth: 1250, margin: '0 auto' }}>
       <div className="between"><h2>Fraud analyst review console</h2>
-        <div className="gap"><select style={{ width: 130 }} value={status} onChange={e => setStatus(e.target.value)} aria-label="Case status"><option value="OPEN">Open</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select>
+        <div className="gap"><select style={{ width: 130 }} value={status} onChange={e => setStatus(e.target.value)} aria-label="Case status"><option value="OPEN">Open</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option><option value="EXPIRED">Expired</option></select>
           <select style={{ width: 170 }} value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort"><option value="score">Sort by score</option><option value="amount">Sort by amount</option></select></div></div>
       <Err e={error} />{done && <div className="okbox">{done}</div>}
       <div className="card"><h3>{status === 'OPEN' ? 'Held payments' : 'Decided cases'}</h3>
@@ -68,9 +68,11 @@ function Users() {
   const { data, error, reload } = useLoad<any[]>('/api/backoffice/users')
   const [err, setErr] = useState('')
   const set = async (id: string, status: string) => { setErr(''); try { const c = await ask(`Set this user to ${status}.`); if (!c) return; await api(`/api/backoffice/users/${id}/status`, { body: { status, mfa_code: c } }); reload() } catch (x: any) { setErr(x.message) } }
+  const resetMfa = async (id: string, name: string) => { setErr(''); try { const c = await ask(`Remove the authenticator of ${name}. They sign in with their password and set up a new one.`); if (!c) return; await api(`/api/backoffice/users/${id}/reset-mfa`, { body: { mfa_code: c } }); reload() } catch (x: any) { setErr(x.message) } }
   return (<><h2>Users</h2><Err e={err || error} /><div className="card"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>MFA</th><th>Status</th><th></th></tr></thead>
     <tbody>{data?.map(u => <tr key={u.id}><td>{u.name}</td><td>{u.email}</td><td>{u.role}</td><td>{u.mfa ? <Ok /> : <No />}</td><td><Pill s={u.status} /></td>
-      <td>{u.status === 'ACTIVE' ? <button onClick={() => set(u.id, 'DISABLED')}>Disable</button> : <button onClick={() => set(u.id, 'ACTIVE')}>Enable</button>}</td></tr>)}</tbody></table></div></>)
+      <td className="gap">{u.status === 'ACTIVE' ? <button onClick={() => set(u.id, 'DISABLED')}>Disable</button> : <button onClick={() => set(u.id, 'ACTIVE')}>Enable</button>}
+        {u.mfa && <button onClick={() => resetMfa(u.id, u.name)}>Reset MFA</button>}</td></tr>)}</tbody></table></div></>)
 }
 
 function Audit() {

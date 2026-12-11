@@ -19,7 +19,10 @@ from spgcommon import logscrub
 from spgcommon.crypto import Keyring, ec_verify, hmac_hex, internal_headers, seal, unseal, verify_internal
 
 DATABASE_URL = os.getenv("VAULT_DATABASE_URL", "sqlite:///./data/vault.db")
-SEALING_SECRET = os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me")
+SEALING_SECRET = os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me")   # opens the shared service-key file (the vault must read it)
+# Seals the vault's master keys. Only the vault host has this value, so a break-in on the app host (which has SEALING_SECRET) does not
+# unlock the card database. When unset (plain dev run) the vault falls back to SEALING_SECRET.
+VAULT_SEALING_SECRET = os.getenv("VAULT_SEALING_SECRET") or SEALING_SECRET
 SECRETS_DIR = os.getenv("SECRETS_DIR", "./data/secrets")
 ACQUIRER_URL = os.getenv("ACQUIRER_URL", "http://127.0.0.1:8002")
 FINGERPRINT_SECRET = os.getenv("FINGERPRINT_SECRET", "dev-fingerprint-secret").encode()
@@ -106,20 +109,20 @@ def luhn(n: str) -> bool:
 # ----------------------------------------------------------------- key manager
 def ensure_master(db: Session):
     if not db.scalars(select(MasterKeyVersion)).first():
-        db.add(MasterKeyVersion(version="kek-v1", status="ACTIVE", sealed_key=seal(SEALING_SECRET, secrets.token_bytes(32))))
+        db.add(MasterKeyVersion(version="kek-v1", status="ACTIVE", sealed_key=seal(VAULT_SEALING_SECRET, secrets.token_bytes(32))))
         db.commit()
 
 
 def active_kek(db: Session):
     mk = db.scalars(select(MasterKeyVersion).where(MasterKeyVersion.status == "ACTIVE").order_by(MasterKeyVersion.created_at.desc())).first()
-    return mk.version, unseal(SEALING_SECRET, mk.sealed_key)
+    return mk.version, unseal(VAULT_SEALING_SECRET, mk.sealed_key)
 
 
 def kek_for(db: Session, version: str):
     mk = db.get(MasterKeyVersion, version)
     if not mk or mk.status == "REVOKED":
         raise HTTPException(409, "master key version is revoked")
-    return unseal(SEALING_SECRET, mk.sealed_key)
+    return unseal(VAULT_SEALING_SECRET, mk.sealed_key)
 
 
 with SessionLocal() as _s:
@@ -284,12 +287,12 @@ async def list_keys(request: Request):
 
 def do_rotate(db: Session) -> str:
     """New master key; every data key is re-wrapped under it so old versions can be revoked safely."""
-    old = {k.version: unseal(SEALING_SECRET, k.sealed_key) for k in db.scalars(select(MasterKeyVersion).where(MasterKeyVersion.status != "REVOKED"))}
+    old = {k.version: unseal(VAULT_SEALING_SECRET, k.sealed_key) for k in db.scalars(select(MasterKeyVersion).where(MasterKeyVersion.status != "REVOKED"))}
     for k in db.scalars(select(MasterKeyVersion).where(MasterKeyVersion.status == "ACTIVE")):
         k.status = "RETIRED"
     n = len(db.scalars(select(MasterKeyVersion)).all()) + 1
     version, new_key = f"kek-v{n}", secrets.token_bytes(32)
-    db.add(MasterKeyVersion(version=version, status="ACTIVE", sealed_key=seal(SEALING_SECRET, new_key)))
+    db.add(MasterKeyVersion(version=version, status="ACTIVE", sealed_key=seal(VAULT_SEALING_SECRET, new_key)))
     db.flush()
     for dk in db.scalars(select(DataKey)):
         if dk.kek_version in old:

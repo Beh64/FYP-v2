@@ -149,3 +149,37 @@ Found by reading the container logs from the first Docker Compose run on a Mac.
 | Ports had to be remembered | README has a table of every address for both ways of running; the demo store page links to SPG, sign in and the email inbox. |
 | README steps not tried from a clean folder | Followed literally in a fresh copy with a new virtual environment: install, build, start, status, smoke test. |
 | Only 4 of the 14 cards were paid with in tests | The smoke test pays with every card and checks the outcome and the merchant-side decline reason. It also fails if the README, demo store page, checkout bundle and vault list differ. 194 checks. |
+
+## Audit of the TD, the prototype and the manual (December 2026)
+
+Method: every URS use case and PRD requirement was traced to the code and the tests, the TD claims were checked one by one, and the security controls were reviewed for realism. Static checks (pyflakes, Bandit, `tsc`, `npm audit`) were already clean.
+
+**Bugs found and fixed**
+
+| Finding | Fix |
+|---|---|
+| Two payments finishing at the same moment deadlocked (a thread lock and a database lock taken in different orders in the audit log). Every concurrent payment returned an error, on SQLite and on PostgreSQL. | One database lock only; SQLite takes its write lock when a transaction starts. A test approves 16 QR payments at once. |
+| Receipt numbers came from counting rows, so two payments could pick the same number. | The count now runs under the same lock. |
+| A merchant suspended after creating a payment could still be paid. | `submit()` refuses merchants that are not ACTIVE or PENDING. |
+| `last_seen` was never saved on read-only requests (needed for the idle timeout). | Saved at most every 30 seconds; polling screens send `X-Background` and do not count as activity. |
+| Three smoke-test checks could not fail (`or True`, `or len(sess) > 1`, `>= 0`). | Replaced by real assertions (receipt of another user, a revoked session, a back test that changes something). |
+| Color contrast and ARIA problems found by axe-core on 5 of 18 screens. | Darker secondary text, no opacity on the inactive sign-in step, tab roles on the sign-up switch. Re-scan: 0 violations. |
+
+**URS gaps closed**
+
+| URS use case | What was added |
+|---|---|
+| C3, C10, A1, F1 | 15-minute idle timeout (8 hours absolute), email to the owner when five failures lock the account |
+| C10 | Sign out all other devices |
+| C5 | Checkout link lasts 30 minutes (the review-approval link keeps 2 hours) |
+| C8, G5 | A held payment nobody decides on expires after 7 days; the case closes and the shopper is emailed |
+| C1, G9 | Privacy notice page, consent checkbox, consent recorded in the audit log |
+| G8 | "Create an account" on the success page, email pre-filled |
+| M1 | A UEN that is already registered is refused |
+| AUTH-11 | Refunds of S$500 or more ask for an authenticator code |
+| ADM-02 | Administrator can remove the authenticator of someone who lost phone and recovery codes (MFA-confirmed, emailed, audited) |
+| NOT-02 | Receipt email has a "report this payment" line |
+
+**Security design change:** the vault master key is sealed with `VAULT_SEALING_SECRET`, held only by the vault host. Before, it used the same secret as the app host, so a break-in on the app VM would have opened the card database, which the TD said could not happen. Existing Compose volumes must be recreated (`docker compose down -v`).
+
+**Documented, not changed:** use cases not built or partly built (TD 5.6, 50 rows), PRD differences (TD 5.4), and the realism of each control (TD 6.11.1): API secret hash is the signing key, the master key is not in a KMS or HSM, the card security code is gone after 60 seconds, webhook DNS rebinding, the audit chain can be rewritten by someone with full database control, registration reveals an existing email, and no breached-password check.

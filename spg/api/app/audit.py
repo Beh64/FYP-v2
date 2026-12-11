@@ -1,12 +1,11 @@
 """Tamper-evident audit log: every row stores the hash of the row before it (hash chain)."""
-import json, threading
+import json
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from spgcommon.crypto import sha256_hex
 from .models import AuditEvent, now
 
-_lock = threading.Lock()
 GENESIS = "0" * 64
 
 
@@ -14,20 +13,27 @@ def _digest(prev: str, seq: int, ts: str, actor: str, action: str, target: str, 
     return sha256_hex(json.dumps([prev, seq, ts, actor, action, target, detail], separators=(",", ":")))
 
 
+def lock(db: Session) -> None:
+    """Take the one global write lock for the rest of this transaction. PostgreSQL: an advisory lock that is released at commit.
+    SQLite (demo only): db.py already starts every transaction with BEGIN IMMEDIATE, so the write lock is held from the first statement.
+    There is deliberately no Python-level lock as well: a thread lock plus a database lock taken in a different order can deadlock
+    when two payments finish at the same moment."""
+    if db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(4242)"))
+
+
 def record(db: Session, actor: str, action: str, target: str = "", detail: dict | None = None) -> AuditEvent:
     """Add an audit row in the caller's transaction, so the log and the change it describes commit together."""
-    with _lock:
-        if db.bind.dialect.name == "postgresql":
-            db.execute(text("SELECT pg_advisory_xact_lock(4242)"))
-        last = db.scalars(select(AuditEvent).order_by(AuditEvent.seq.desc()).limit(1)).first()
-        prev, seq = (last.hash, last.seq + 1) if last else (GENESIS, 1)
-        ts = now().isoformat(timespec="seconds")
-        d = json.dumps(detail or {}, sort_keys=True, separators=(",", ":"))
-        ev = AuditEvent(seq=seq, ts=ts, actor=actor, action=action, target=target, detail=d, prev_hash=prev,
-                        hash=_digest(prev, seq, ts, actor, action, target, d))
-        db.add(ev)
-        db.flush()
-        return ev
+    lock(db)
+    last = db.scalars(select(AuditEvent).order_by(AuditEvent.seq.desc()).limit(1)).first()
+    prev, seq = (last.hash, last.seq + 1) if last else (GENESIS, 1)
+    ts = now().isoformat(timespec="seconds")
+    d = json.dumps(detail or {}, sort_keys=True, separators=(",", ":"))
+    ev = AuditEvent(seq=seq, ts=ts, actor=actor, action=action, target=target, detail=d, prev_hash=prev,
+                    hash=_digest(prev, seq, ts, actor, action, target, d))
+    db.add(ev)
+    db.flush()
+    return ev
 
 
 def install_append_only(engine) -> None:

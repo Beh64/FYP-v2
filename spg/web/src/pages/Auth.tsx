@@ -35,13 +35,13 @@ export function Login() {
     <div className="narrow">
       <h2>Sign in to SPG</h2>
       <div className="row">
-        <form className="card" onSubmit={one} style={{ opacity: step === 1 ? 1 : 0.55 }}>
+        <form className={'card' + (step === 1 ? '' : ' inactive')} onSubmit={one}>
           <h3>Step 1: email and password</h3>
           <label htmlFor="em">Email</label><input id="em" type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required disabled={step === 2} />
           <label htmlFor="pw">Password</label><input id="pw" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required disabled={step === 2} />
           <div className="gap mt"><button className="primary" disabled={busy || step === 2}>Continue</button><Link to="/forgot" className="small">Forgot password?</Link></div>
         </form>
-        <form className="card" onSubmit={two} style={{ opacity: step === 2 ? 1 : 0.55 }}>
+        <form className={'card' + (step === 2 ? '' : ' inactive')} onSubmit={two}>
           <h3>Step 2: authenticator code</h3>
           {useRecovery ? (<>
             <p className="small">Enter one of your recovery codes. Each works once.</p>
@@ -62,20 +62,22 @@ export function Login() {
 
 export function Register() {
   const nav = useNavigate()
-  const [f, setF] = useState({ role: 'CUSTOMER', name: '', email: '', password: '', business_name: '', uen: '' })
+  const [q] = useSearchParams()
+  const [f, setF] = useState({ role: 'CUSTOMER', name: '', email: q.get('email') ?? '', password: '', business_name: '', uen: '' })
+  const [accept, setAccept] = useState(false)
   const [error, setError] = useState('')
   const set = (k: string, v: string) => setF({ ...f, [k]: v })
   const go = async (e: FormEvent) => {
     e.preventDefault(); setError('')
-    try { const r = await api('/api/auth/register', { body: f }); nav('/enrol', { state: r }) } catch (x: any) { setError(x.message) }
+    try { const r = await api('/api/auth/register', { body: { ...f, accept_privacy: accept } }); nav('/enrol', { state: r }) } catch (x: any) { setError(x.message) }
   }
   return (
     <div className="narrow">
       <h2>Create an account</h2>
       <form className="card" onSubmit={go}>
         <div className="tabs" role="tablist">
-          <button type="button" className={f.role === 'CUSTOMER' ? 'on' : ''} onClick={() => set('role', 'CUSTOMER')}>I am a customer</button>
-          <button type="button" className={f.role === 'MERCHANT' ? 'on' : ''} onClick={() => set('role', 'MERCHANT')}>I am a merchant</button>
+          <button type="button" role="tab" aria-selected={f.role === 'CUSTOMER'} className={f.role === 'CUSTOMER' ? 'on' : ''} onClick={() => set('role', 'CUSTOMER')}>I am a customer</button>
+          <button type="button" role="tab" aria-selected={f.role === 'MERCHANT'} className={f.role === 'MERCHANT' ? 'on' : ''} onClick={() => set('role', 'MERCHANT')}>I am a merchant</button>
         </div>
         <label htmlFor="n">Your name</label><input id="n" value={f.name} onChange={e => set('name', e.target.value)} required />
         <label htmlFor="e">Email</label><input id="e" type="email" value={f.email} onChange={e => set('email', e.target.value)} required />
@@ -85,8 +87,10 @@ export function Register() {
           <label htmlFor="u">UEN (for example 201912345K)</label><input id="u" value={f.uen} onChange={e => set('uen', e.target.value)} required />
           <div className="info">An administrator checks your business (KYB) before live keys are issued. Sandbox keys work straight away.</div>
         </>)}
+        <div className="inline mt"><input id="priv" type="checkbox" checked={accept} onChange={e => setAccept(e.target.checked)} />
+          <label htmlFor="priv">I have read the <Link to="/privacy" target="_blank">privacy notice</Link></label></div>
         <Err e={error} />
-        <button className="primary mt">Continue to authenticator setup</button>
+        <button className="primary mt" disabled={!accept}>Continue to authenticator setup</button>
       </form>
     </div>
   )

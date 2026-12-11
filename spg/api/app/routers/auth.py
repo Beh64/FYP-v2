@@ -15,6 +15,9 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 GENERIC = "Email, password or code is not correct."
 
 
+PRIVACY_NOTICE_VERSION = "2026-12 (sandbox)"
+
+
 class Register(BaseModel):
     email: str
     password: str
@@ -22,6 +25,7 @@ class Register(BaseModel):
     role: str = "CUSTOMER"
     business_name: str = ""
     uen: str = ""
+    accept_privacy: bool = False   # the person ticked "I have read the privacy notice"
 
 
 class Login(BaseModel):
@@ -52,6 +56,13 @@ def enrol_payload(db: Session, u: User) -> dict:
     buf = io.BytesIO()
     qrcode.make(security.totp_uri(u, secret), image_factory=qrcode.image.svg.SvgPathImage, box_size=8, border=1).save(buf)
     return {"secret": secret, "uri": security.totp_uri(u, secret), "qr_svg": buf.getvalue().decode()}
+
+
+def notify_locked(db: Session, u: User):
+    """Tell the account owner that five wrong tries locked the account, so a stranger guessing at it does not go unnoticed."""
+    security.queue_email(db, u.email, "Your SPG account is locked",
+                         f"There were {security.LOCK_AFTER} failed sign-in attempts on your SPG account, so it is locked for {security.LOCK_MINUTES} minutes.\n"
+                         f"If this was you, wait and try again. If it was not you, reset your password now: {config.PUBLIC_URL}/forgot")
 
 
 def send_verification(db: Session, u: User):
@@ -95,6 +106,8 @@ def register(body: Register, request: Request, response: Response, db: Session =
         raise HTTPException(422, "Enter your name and a valid email address.")
     if body.role not in ("CUSTOMER", "MERCHANT"):
         raise HTTPException(422, "Choose customer or merchant.")
+    if body.accept_privacy is not True:
+        raise HTTPException(422, "Please read and accept the privacy notice to create an account.")
     security.check_password_policy(body.password, email)
     if not kv.hit(f"rl:register:{client_ip(request)}", 10, 3600):
         raise HTTPException(429, "Too many sign-up attempts. Try again later.")
@@ -108,6 +121,8 @@ def register(body: Register, request: Request, response: Response, db: Session =
         ok_uen = bool(re.fullmatch(r"\d{8,9}[A-Z]|[TSR]\d{2}[A-Z]{2}\d{4}[A-Z]", uen))
         if not ok_uen:
             raise HTTPException(422, "Enter a valid UEN, for example 201912345K.")
+        if db.scalars(select(Merchant).where(Merchant.uen == uen)).first():
+            raise HTTPException(409, "A business with this UEN is already registered. Contact support if this is your business.")
         m = Merchant(id=new_id("mer"), name=body.business_name.strip(), uen=uen)
         db.add(m)
         db.flush()
@@ -117,6 +132,7 @@ def register(body: Register, request: Request, response: Response, db: Session =
     db.add(u)
     db.flush()
     audit.record(db, f"user:{u.id}", "user.registered", u.id, {"role": u.role})
+    audit.record(db, f"user:{u.id}", "privacy.accepted", u.id, {"notice": PRIVACY_NOTICE_VERSION})  # consent with its timestamp
     send_verification(db, u)
     raw = security.start_session(db, u, "ENROL", request)
     db.commit()
@@ -138,6 +154,7 @@ def login(body: Login, request: Request, response: Response, db: Session = Depen
             if u.failed_logins >= security.LOCK_AFTER:
                 u.locked_until, u.failed_logins = now() + timedelta(minutes=security.LOCK_MINUTES), 0
                 audit.record(db, "system", "auth.locked", u.id, {"minutes": security.LOCK_MINUTES})
+                notify_locked(db, u)
         audit.record(db, "anonymous", "auth.login_failed", (u.id if u else "unknown"), {"ip": ip})
         db.commit()
         raise HTTPException(401, GENERIC)
@@ -166,6 +183,7 @@ def login_mfa(body: Code, request: Request, response: Response, db: Session = De
             user.locked_until, user.failed_logins = now() + timedelta(minutes=security.LOCK_MINUTES), 0
             request.state.session.revoked = True  # the password step must be passed again, which the lock now blocks
             audit.record(db, "system", "auth.locked", user.id, {})
+            notify_locked(db, user)
         audit.record(db, "anonymous", "auth.mfa_failed", user.id, {})
         db.commit()
         raise HTTPException(401, GENERIC)
@@ -308,6 +326,18 @@ def sessions(request: Request, db: Session = Depends(get_db), user: User = Depen
     rows = db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked == False, UserSession.expires_at > now(), UserSession.stage == "FULL").order_by(UserSession.last_seen.desc()))  # noqa
     return [{"id": s.id[:16], "ip": s.ip, "user_agent": s.user_agent, "created": s.created_at.isoformat(timespec="seconds"),
              "last_seen": s.last_seen.isoformat(timespec="seconds"), "current": s.id == cur} for s in rows]
+
+
+@router.delete("/sessions")
+def revoke_other_sessions(request: Request, db: Session = Depends(get_db), user: User = Depends(Auth())):
+    """Sign out everywhere except this device."""
+    n = 0
+    for s in db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked == False, UserSession.id != request.state.session.id)):  # noqa: E712
+        s.revoked = True
+        n += 1
+    audit.record(db, f"user:{user.id}", "session.revoked_all", user.id, {"count": n})
+    db.commit()
+    return {"ok": True, "signed_out": n}
 
 
 @router.delete("/sessions/{sid}")

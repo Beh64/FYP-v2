@@ -46,3 +46,26 @@ export function VerifyEmail() {
     </div></div>
   )
 }
+
+export function Privacy() {
+  return (
+    <div className="narrow">
+      <h2>Privacy notice</h2>
+      <p className="small">Version 2026-12 (sandbox). SPG is a university project. Use only the published test cards and made-up details: nothing here is a real payment.</p>
+      <div className="card"><h3>What SPG collects</h3>
+        <ul>
+          <li><b>Account:</b> name, email address, a password hash (Argon2id, never the password), an authenticator secret (stored encrypted) and recovery codes (stored hashed).</li>
+          <li><b>Payments:</b> amount, merchant, order reference, status, the email address you give at checkout, the card brand, last four digits and expiry. The card number itself is kept only in a separate vault, encrypted, and is never shown or logged.</li>
+          <li><b>Security records:</b> your IP address, browser name and sign-in times (to list your sessions and spot fraud), and an audit log of important actions.</li>
+        </ul></div>
+      <div className="card"><h3>Why</h3>
+        <p>To take and protect the payment, send receipts and verification codes, score each payment for fraud, and keep an accountable record. SPG does not sell data or use it for advertising.</p></div>
+      <div className="card"><h3>Who sees it</h3>
+        <p>The merchant you pay sees the payment and your email address but never the card number. Fraud analysts see held payments with the card masked. Administrators see accounts and the audit log. The simulated bank sees the card number only to answer the authorisation.</p></div>
+      <div className="card"><h3>How long it is kept</h3>
+        <p>Retention limits are not built yet (they are planned). Sandbox data stays until the system is reset.</p></div>
+      <div className="card"><h3>Your rights</h3>
+        <p>Under the PDPA you can ask to see or correct your data and to withdraw consent. Contact the project team at the address on the project website, https://fyp26s435.wordpress.com/.</p></div>
+    </div>
+  )
+}

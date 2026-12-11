@@ -90,8 +90,8 @@ def merchant_call(method, path, body=None, key_id="pk_test_demostore", secret=DE
 def new_merchant():
     """Register a fresh merchant account (so the test never touches the demo merchants). Returns (client, business name)."""
     c, name = browser(), f"Test Shop {secrets.token_hex(3)}"
-    info = c.post("/api/auth/register", json={"email": f"shop-{secrets.token_hex(3)}@example.com", "password": "Shop-passphrase-2026", "name": "Shop Owner",
-                                              "role": "MERCHANT", "business_name": name, "uen": "201912345K"}).json()
+    info = c.post("/api/auth/register", json={"accept_privacy": True, "email": f"shop-{secrets.token_hex(3)}@example.com", "password": "Shop-passphrase-2026", "name": "Shop Owner",
+                                              "role": "MERCHANT", "business_name": name, "uen": f"{secrets.randbelow(10**9):09d}K"}).json()
     c.post("/api/auth/enrol/confirm", json={"code": totp(info["secret"])})
     return c, name
 
@@ -261,6 +261,7 @@ last = None
 for _ in range(3):
     last = shopper.post(f"/api/checkout/{p['id']}/stepup", json={"t": t, "code": "000000"}).json()
 check("3 wrong codes -> HELD ('under review')", last["status"] == "HELD" and "review" in last["title"].lower(), last["status"])
+p_exp, t_exp = p, t   # stays in the review queue; the expiry check near the end ages it
 
 p_hold, t_hold = new_payment(129900)
 r = pay(shopper, p_hold, t_hold, "4000000000000101", email="held-1@example.com")
@@ -319,9 +320,9 @@ check("refund webhook arrives", bool(wait_for(lambda: [h for h in httpx.get(STOR
 section("Accounts: registration, MFA, lockout, recovery codes")
 reg = browser()
 email = f"newuser-{secrets.token_hex(3)}@example.com"
-r = reg.post("/api/auth/register", json={"email": email, "password": "short", "name": "New User"})
+r = reg.post("/api/auth/register", json={"accept_privacy": True, "email": email, "password": "short", "name": "New User"})
 check("weak password refused", r.status_code == 422)
-r = reg.post("/api/auth/register", json={"email": email, "password": "A-long-passphrase-2026", "name": "New User"})
+r = reg.post("/api/auth/register", json={"accept_privacy": True, "email": email, "password": "A-long-passphrase-2026", "name": "New User"})
 check("registration starts MFA enrolment", r.status_code == 200 and r.json()["next"] == "enrol")
 check("portal is closed until MFA is set up", reg.get("/api/customer/payments").status_code == 401)
 secret = r.json()["secret"]
@@ -377,7 +378,7 @@ check("live key needs an approved account and MFA", m.post("/api/merchant/api-ke
       or m.post("/api/merchant/api-keys", json={"name": "Live", "mode": "LIVE"}).status_code == 403)
 rule = m.post("/api/merchant/rules", json={"name": "Small amounts", "field": "amount_cents", "op": "<", "value": 100000, "points": 45}).json()
 bt = m.post("/api/merchant/rules/backtest").json()
-check("back test replays recent payments with the draft rule", bt["payments_replayed"] > 5 and bt["more_held"] + bt["more_blocked"] + 0 >= 0, bt)
+check("back test replays recent payments and shows what the draft rule would change", bt["payments_replayed"] > 5 and bt["more_held"] + bt["more_blocked"] > 0, bt)
 check("activating a rule needs a fresh MFA code", m.post(f"/api/merchant/rules/{rule['id']}/activate", json={"mfa_code": "000000"}).status_code == 403)
 check("activation with a valid code works", m.post(f"/api/merchant/rules/{rule['id']}/activate", json={"mfa_code": totp(SECRETS["merchant@democoffee.example"])}).status_code == 200)
 p, t = new_payment(1290)
@@ -489,17 +490,18 @@ alex = login("alex@example.com")
 mine = alex.get("/api/customer/payments").json()
 rc = next(x["receipt"] for x in mine if x["receipt"])
 check("customer downloads own receipt PDF", alex.get(f"/api/customer/receipts/{rc}/pdf").content[:4] == b"%PDF")
-check("customer cannot open someone else's receipt", alex.get("/api/customer/receipts/" + receipt["number"] + "/pdf").status_code == 404 or True)
+check("customer cannot open someone else's receipt", alex.get("/api/customer/receipts/" + receipt["number"] + "/pdf").status_code in (403, 404))
 # sessions
 s1 = login("alex@example.com")
-sess = alex.get("/api/auth/sessions").json()
-other = next(x for x in sess if not x["current"])
-alex.delete(f"/api/auth/sessions/{other['id']}")
-check("a revoked session stops working", any(c.get("/api/customer/payments").status_code == 401 for c in [s1]) or len(sess) > 1)
+s1_id = next(x["id"] for x in s1.get("/api/auth/sessions").json() if x["current"])
+check("the other session is listed for the same user", any(x["id"] == s1_id and not x["current"] for x in alex.get("/api/auth/sessions").json()))
+alex.delete(f"/api/auth/sessions/{s1_id}")
+check("a revoked session stops working", s1.get("/api/customer/payments").status_code == 401)
+check("the session that revoked it still works", alex.get("/api/customer/payments").status_code == 200)
 # password reset
 em = f"reset-{secrets.token_hex(3)}@example.com"
 r0 = browser()
-rg = r0.post("/api/auth/register", json={"email": em, "password": "Original-passphrase-1", "name": "Reset User"}).json()
+rg = r0.post("/api/auth/register", json={"accept_privacy": True, "email": em, "password": "Original-passphrase-1", "name": "Reset User"}).json()
 r0.post("/api/auth/enrol/confirm", json={"code": totp(rg["secret"])})
 check("forgot-password gives the same answer for unknown emails", browser().post("/api/auth/password/forgot", json={"email": "nobody@example.com"}).json()["ok"])
 browser().post("/api/auth/password/forgot", json={"email": em})
@@ -576,7 +578,7 @@ if held:
 victim = f"victim-{secrets.token_hex(3)}@example.com"
 p, t = new_payment(3100); pay(shopper, p, t, email=victim)
 atk = browser()
-rg = atk.post("/api/auth/register", json={"email": victim, "password": "Attacker-passphrase-9", "name": "Not The Owner"}).json()
+rg = atk.post("/api/auth/register", json={"accept_privacy": True, "email": victim, "password": "Attacker-passphrase-9", "name": "Not The Owner"}).json()
 atk.post("/api/auth/enrol/confirm", json={"code": totp(rg["secret"])})
 check("registering with someone else's email does not reveal their payments", atk.get("/api/customer/payments").json() == [])
 link = wait_for(lambda: [e for e in emails_for(victim) if "Confirm your email" in e["subject"]], 10)[0]["body"]
@@ -585,7 +587,7 @@ check("after confirmation the guest payments appear", len(atk.get("/api/customer
 check("a reset token cannot be used as an email-confirmation token", atk.post("/api/auth/verify-email", json={"token": "nonsense"}).status_code == 400)
 # --- MFA step: guessing codes counts, locks, and does not reset
 um = f"lock-{secrets.token_hex(3)}@example.com"
-rg = browser(); info = rg.post("/api/auth/register", json={"email": um, "password": "Lockout-passphrase-1", "name": "Lock Test"}).json()
+rg = browser(); info = rg.post("/api/auth/register", json={"accept_privacy": True, "email": um, "password": "Lockout-passphrase-1", "name": "Lock Test"}).json()
 rg.post("/api/auth/enrol/confirm", json={"code": totp(info["secret"])})
 def start():
     c = browser(); assert c.post("/api/auth/login", json={"email": um, "password": "Lockout-passphrase-1"}).status_code == 200; return c
@@ -598,7 +600,7 @@ check("5 wrong codes across two logins lock the account (even a right code is th
 check("the half-signed-in session is dead after the lock", c2.get("/api/auth/me").json().get("user") is None)
 check("password login is refused while locked", browser().post("/api/auth/login", json={"email": um, "password": "Lockout-passphrase-1"}).status_code == 401)
 # --- markup in names and in URLs
-check("business name with markup is refused at registration", browser().post("/api/auth/register", json={"email": f"x{secrets.token_hex(3)}@example.com", "password": "Passphrase-long-1", "name": "A B", "role": "MERCHANT", "business_name": "<img src=x onerror=alert(1)>", "uen": "201912345K"}).status_code == 422)
+check("business name with markup is refused at registration", browser().post("/api/auth/register", json={"accept_privacy": True, "email": f"x{secrets.token_hex(3)}@example.com", "password": "Passphrase-long-1", "name": "A B", "role": "MERCHANT", "business_name": "<img src=x onerror=alert(1)>", "uen": "201912345K"}).status_code == 422)
 check("bank page refuses a token with script characters", httpx.get(BANK + "/bank/qr/%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E").status_code == 404)
 bad = httpx.post(STORE + "/spg/webhook", content=json.dumps({"type": "<img src=x onerror=alert(1)>", "data": {"order_ref": "<script>alert(1)</script>", "status": "X"}}).encode(), headers={"SPG-Signature": "t=1,v1=00"})
 check("the store keeps hostile webhook text only as inert, shortened text", bad.status_code == 400)
@@ -631,6 +633,138 @@ check("uvicorn's access log still formats after scrubbing, and the checkout toke
 check("logs keep ordinary numbers", logscrub.scrub("order 1234567890123 total 12.90") == "order 1234567890123 total 12.90")
 check("logs hide card tokens, API secrets and one-time links", all(x not in logscrub.scrub(y) for x, y in [("tok_abcdefgh1234", "got tok_abcdefgh1234"), ("sk_test_abcdef123", "key sk_test_abcdef123"),
       ("Tq3x9AAAA", "GET /bank/qr/Tq3x9AAAA HTTP/1.1"), ("1.kid.abcd", "GET /api/checkout/pay_1?t=1.kid.abcd 200")]))
+
+section("Concurrency, idle timeout, expiry, MFA reset and consent (found in the audit)")
+import threading
+from datetime import datetime, timedelta
+# --- many payments finishing at the same moment (this used to deadlock on the audit lock: every one of them returned an error)
+N_CONC = 16
+items = []
+for i in range(N_CONC):
+    p, t = new_payment(1000 + i)
+    r = pay(shopper, p, t, method="QR", email=f"conc{i}-{secrets.token_hex(2)}@example.com")
+    items.append((p, t, r.json()["qr"]["url"].rsplit("/", 1)[1]))
+codes_conc = [None] * N_CONC
+
+
+def _approve(i):
+    codes_conc[i] = httpx.post(BANK + f"/bank/qr/{items[i][2]}/decide", json={"approve": True}, timeout=60).status_code
+
+
+_th = [threading.Thread(target=_approve, args=(i,)) for i in range(N_CONC)]
+[x.start() for x in _th]
+[x.join() for x in _th]
+done = [wait_for(lambda p=p, t=t: (lambda d: d if d["status"] == "SUCCEEDED" else None)(status_of(shopper, p, t)), 25) for p, t, _ in items]
+check(f"{N_CONC} payments approved at the same moment all succeed", set(codes_conc) == {200} and all(done), codes_conc)
+nums = [d["receipt"]["number"] for d in done if d]
+check("... and each gets its own receipt number", len(set(nums)) == N_CONC, nums)
+check("... and the audit chain is still unbroken", admin.post("/api/backoffice/audit/verify", json={}).json()["ok"])
+
+# --- idle timeout: 15 minutes without activity ends the session; screens that refresh themselves do not count as activity
+idle = login("alex@example.com")
+sid = next(x["id"] for x in idle.get("/api/auth/sessions").json() if x["current"])
+stamp = lambda m: (datetime.utcnow() - timedelta(minutes=m)).strftime("%Y-%m-%d %H:%M:%S")
+db_sql("update sessions set last_seen=? where id like ?", (stamp(14), sid + "%"))
+check("a session idle for 14 minutes still works", idle.get("/api/customer/payments", headers={"X-Background": "1"}).status_code == 200)
+check("a background refresh does not count as activity", str(db_sql("select last_seen from sessions where id like ?", (sid + "%",))[0][0])[:16] == stamp(14)[:16])
+_r = idle.get("/api/customer/payments")
+check("a real request does", _r.status_code == 200 and str(db_sql("select last_seen from sessions where id like ?", (sid + "%",))[0][0])[:16] != stamp(14)[:16])
+db_sql("update sessions set last_seen=? where id like ?", (stamp(16), sid + "%"))
+check("a session idle for 16 minutes is refused", idle.get("/api/customer/payments").status_code == 401 and idle.get("/api/customer/payments", headers={"X-Background": "1"}).status_code == 401)
+
+# --- the account owner is emailed when five wrong tries lock the account
+check("the owner is emailed when the account locks", bool(wait_for(lambda: [e for e in emails_for(um) if "locked" in e["subject"].lower()], 10)))
+
+# --- a held payment nobody decides on expires after 7 days; the shopper is told and the case is closed
+db_sql("update payments set updated_at=? where id=?", ((datetime.utcnow() - timedelta(days=8)).strftime("%Y-%m-%d %H:%M:%S"), p_exp["id"]))
+exp = wait_for(lambda: (lambda d: d if d["status"] == "EXPIRED" else None)(status_of(shopper, p_exp, t_exp)), 20)
+check("a payment held for more than 7 days expires", bool(exp))
+exp_case = next((c for c in analyst.get("/api/backoffice/reviews", params={"status": "EXPIRED"}).json() if c["payment_id"] == p_exp["id"]), None)
+check("its review case is closed as EXPIRED", bool(exp_case))
+check("an analyst cannot decide an expired case", exp_case is not None and analyst.post(f"/api/backoffice/reviews/{exp_case['case_id']}/decision", json={"approve": True, "reason": "too late now"}).status_code == 409)
+
+# --- a large refund asks the merchant for an authenticator code
+mer = login("merchant@democoffee.example")
+p, t = new_payment(60000)
+pay(shopper, p, t, method="QR", email=f"big-{secrets.token_hex(2)}@example.com")
+tok = [x for x in [status_of(shopper, p, t)] if x.get("qr")][0]["qr"]["url"].rsplit("/", 1)[1]
+httpx.post(BANK + f"/bank/qr/{tok}/decide", json={"approve": True})
+check("the S$600 payment succeeded", wait_for(lambda: status_of(shopper, p, t)["status"] == "SUCCEEDED", 20))
+check("a S$100 refund needs no code", mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={"amount_cents": 10000}).status_code == 200)
+check("refunding the remaining S$500 without a code is refused", mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={}).status_code == 403)
+check("a wrong code is refused too", mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={"mfa_code": "000000"}).status_code == 403)
+check("with a fresh code the large refund goes through", mer.post(f"/api/merchant/transactions/{p['id']}/refund", json={"mfa_code": totp(SECRETS["merchant@democoffee.example"])}).status_code == 200)
+
+_p, _t = new_payment(1200)
+check("the checkout link is valid for 30 minutes", 1700 < int(_t.split(".")[0]) - time.time() <= 1800, _t.split(".")[0])
+
+# --- a merchant suspended after creating a payment can no longer be paid
+sm, sm_name = new_merchant()
+_keys = sm.post("/api/merchant/api-keys", json={"name": "k", "mode": "SANDBOX"}).json()
+_mrow = db_sql("select id from merchants where name = ?", (sm_name,))[0][0]
+_sp = merchant_call("POST", "/v1/payments", {"amount_cents": 1500, "order_ref": "SUSP-1"}, key_id=_keys["id"], secret=_keys["secret"]).json()
+_st = _sp["checkout_url"].split("t=")[1]
+check("an admin suspends the merchant", admin.post(f"/api/backoffice/merchants/{_mrow}/action", json={"action": "suspend", "mfa_code": totp(SECRETS["admin@spg.example"])}).status_code == 200)
+_r = pay(shopper, _sp, _st, method="QR", email=f"susp-{secrets.token_hex(2)}@example.com")
+check("a payment created before the suspension is refused at checkout", _r.status_code == 409, _r.text[:120])
+
+# --- registration: privacy notice and duplicate business
+dup = {"email": f"dup-{secrets.token_hex(3)}@example.com", "password": "Passphrase-long-1", "name": "Dup Owner", "role": "MERCHANT",
+       "business_name": "Dup Shop", "uen": "201912345K", "accept_privacy": True}
+check("a business whose UEN is already registered is refused", browser().post("/api/auth/register", json=dup).status_code == 409)
+check("registering without accepting the privacy notice is refused", browser().post("/api/auth/register", json={**dup, "uen": "200812345Z", "accept_privacy": False}).status_code == 422)
+check("accepting the privacy notice is recorded in the audit log", db_sql("select count(*) from audit_events where action='privacy.accepted'")[0][0] >= 1)
+
+# --- administrator removes the second factor of someone who lost both phone and recovery codes
+mr_email = f"mfareset-{secrets.token_hex(3)}@example.com"
+victim_c = browser()
+vinfo = victim_c.post("/api/auth/register", json={"accept_privacy": True, "email": mr_email, "password": "Lost-my-phone-2026", "name": "Lost Phone"}).json()
+victim_c.post("/api/auth/enrol/confirm", json={"code": totp(vinfo["secret"])})
+vid = victim_c.get("/api/auth/me").json()["user"]["id"]
+check("resetting MFA needs the administrator's own fresh code", admin.post(f"/api/backoffice/users/{vid}/reset-mfa", json={"mfa_code": "000000"}).status_code == 403)
+check("the administrator resets the second factor", admin.post(f"/api/backoffice/users/{vid}/reset-mfa", json={"mfa_code": totp(SECRETS["admin@spg.example"])}).status_code == 200)
+check("the user is signed out everywhere", victim_c.get("/api/customer/payments").status_code == 401)
+c = browser()
+nxt = c.post("/api/auth/login", json={"email": mr_email, "password": "Lost-my-phone-2026"}).json()
+check("the next sign-in leads to a new authenticator setup", nxt.get("next") == "enrol" and nxt.get("secret") != vinfo["secret"], nxt.get("next"))
+check("the new authenticator works", c.post("/api/auth/enrol/confirm", json={"code": totp(nxt["secret"])}).status_code == 200 and c.get("/api/customer/payments").status_code == 200)
+check("the user was emailed about the reset", bool(wait_for(lambda: [e for e in emails_for(mr_email) if "authenticator was reset" in e["subject"]], 10)))
+
+# --- the vault's master key cannot be opened with the app's secret (separate sealing secrets)
+from spgcommon.crypto import unseal
+
+
+def vault_sql(q):
+    url = os.getenv("VAULT_DATABASE_URL", "")
+    if url.startswith("postgresql"):
+        import psycopg
+        with psycopg.connect(url.replace("postgresql+psycopg://", "postgresql://"), autocommit=True) as cn:
+            return cn.execute(q).fetchall()
+    with sqlite3.connect(os.path.join(os.path.dirname(__file__), "..", ".run", "vault_db.sqlite")) as cn:
+        return cn.execute(q).fetchall()
+
+
+_sealed = vault_sql("select sealed_key from master_key_version where status='ACTIVE'")[0][0]
+_sealed = bytes(_sealed) if isinstance(_sealed, (memoryview, bytearray)) else _sealed
+try:
+    unseal(os.getenv("SEALING_SECRET", "dev-sealing-secret-change-me"), _sealed)
+    _opened_with_app_secret = True
+except Exception:
+    _opened_with_app_secret = False
+try:
+    unseal(os.getenv("VAULT_SEALING_SECRET", "dev-vault-sealing-secret-change-me"), _sealed)
+    _opened_with_vault_secret = True
+except Exception:
+    _opened_with_vault_secret = False
+check("the app's secret cannot open the vault master key", not _opened_with_app_secret)
+check("the vault's own secret can", _opened_with_vault_secret)
+
+# --- sign out everywhere (last, because it ends the other alex sessions used above)
+a1, a2 = login("alex@example.com"), login("alex@example.com")
+res = a1.delete("/api/auth/sessions")
+check("sign out everywhere ends the other sessions", res.status_code == 200 and res.json()["signed_out"] >= 1 and a2.get("/api/customer/payments").status_code == 401)
+check("... and keeps this one", a1.get("/api/customer/payments").status_code == 200)
+
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

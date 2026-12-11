@@ -103,6 +103,7 @@ function PayForm({ co, base, t, onUpdate }: any) {
         </>)}
       </>) : (<p className="small">You will get a QR code. Scan it with your phone camera or open the simulated bank page. This is a simulated payment: no real money moves.</p>)}
       <Err e={error} />
+      <p className="small mt">By paying you agree that SPG uses your details as described in the <Link to="/privacy" target="_blank">privacy notice</Link>.</p>
       <button className="primary big mt" onClick={pay} disabled={busy || !email}>{busy ? 'Working…' : tab === 'QR' ? 'Show QR code' : `Pay ${money(co.amount_cents)}`}</button>
     </div>
   )
@@ -206,6 +207,11 @@ function Outcome({ co, base, t }: any) {
           <span className="small">A copy was emailed to the address you gave.</span>
         </div>
       </div>
+    )}
+    {ok && !co.user && co.email && (
+      <div className="card"><h3>Save time next time?</h3>
+        <p className="small">Create an SPG account with {co.email}. This payment will appear in your portal once you confirm the address. You do not have to.</p>
+        <Link className="btn" to={`/register?email=${encodeURIComponent(co.email)}`} target="_blank">Create an account</Link></div>
     )}
     {back && <p><a className="btn primary" href={back}>Back to {co.merchant}</a></p>}
   </>)

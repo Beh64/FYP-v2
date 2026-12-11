@@ -96,7 +96,7 @@ def own(db: Session, user: User, pid: str) -> Payment:
 def transaction(pid: str, db: Session = Depends(get_db), user: User = Depends(M)):
     p = own(db, user, pid)
     ra = risk_map(db, [p.id]).get(p.id)
-    return {**row(p, ra), "reasons": ra.reasons if ra else [],
+    return {**row(p, ra), "reasons": ra.reasons if ra else [], "refund_mfa_cents": config.REFUND_MFA_CENTS,
             "events": [{"from": e.from_status, "to": e.to_status, "actor": e.actor, "note": e.note, "ts": e.ts.isoformat(timespec="seconds")}
                        for e in db.scalars(select(PaymentEvent).where(PaymentEvent.payment_id == p.id).order_by(PaymentEvent.id))],
             "refunds": [{"id": r.id, "amount_cents": r.amount_cents, "status": r.status, "at": r.created_at.isoformat(timespec="seconds")}
@@ -119,11 +119,15 @@ def export_csv(db: Session = Depends(get_db), user: User = Depends(M)):
 
 class RefundBody(BaseModel):
     amount_cents: int | None = None
+    mfa_code: str = ""
 
 
 @router.post("/transactions/{pid}/refund")
 def refund(pid: str, body: RefundBody, db: Session = Depends(get_db), user: User = Depends(M)):
     p = own(db, user, pid)
+    amount = body.amount_cents if body.amount_cents is not None else p.amount_cents - p.refunded_cents
+    if isinstance(amount, int) and amount >= config.REFUND_MFA_CENTS:  # a large refund is a sensitive action: ask for a fresh code
+        deps.require_mfa(db, user, body.mfa_code)
     r = payments.refund(db, p, body.amount_cents, f"user:{user.id}")
     return {"id": r.id, "status": r.status}
 

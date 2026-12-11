@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from .. import audit, deps, fraud, keys, payments, security
 from ..db import get_db
-from ..models import (AuditEvent, FraudRule, KybApplication, Merchant, Payment, ReviewCase, RiskAssessment, User, WebhookDelivery, now)
+from ..models import (AuditEvent, FraudRule, KybApplication, Merchant, MfaFactor, Payment, ReviewCase, RiskAssessment, User, UserSession, WebhookDelivery, now)
 from ..security import Auth
 
 router = APIRouter(prefix="/api/backoffice", tags=["backoffice"])
@@ -102,6 +102,31 @@ def user_status(uid: str, body: UserAct, db: Session = Depends(get_db), user: Us
     deps.require_mfa(db, user, body.mfa_code)
     u.status, u.locked_until, u.failed_logins = body.status, None, 0
     audit.record(db, f"user:{user.id}", "user.status", u.id, {"status": body.status})
+    db.commit()
+    return {"ok": True}
+
+
+class MfaReset(BaseModel):
+    mfa_code: str = ""
+
+
+@router.post("/users/{uid}/reset-mfa")
+def reset_mfa(uid: str, body: MfaReset, db: Session = Depends(get_db), user: User = Depends(ADMIN)):
+    """For someone who lost both the phone and the recovery codes: remove their second factor, sign them out everywhere and
+    let them set up a new one at the next sign-in (password still needed). The administrator confirms with an authenticator code."""
+    u = db.get(User, uid)
+    if not u or u.id == user.id:
+        raise HTTPException(422, "Cannot change that user.")
+    deps.require_mfa(db, user, body.mfa_code)
+    for f in db.scalars(select(MfaFactor).where(MfaFactor.user_id == u.id)):
+        db.delete(f)
+    for s in db.scalars(select(UserSession).where(UserSession.user_id == u.id, UserSession.revoked == False)):  # noqa: E712
+        s.revoked = True
+    u.mfa_enrolled, u.locked_until, u.failed_logins = False, None, 0
+    audit.record(db, f"user:{user.id}", "user.mfa_reset", u.id, {})
+    security.queue_email(db, u.email, "Your SPG authenticator was reset",
+                         "An administrator reset the second factor on your SPG account. Sign in with your password and you will be asked to set up a new authenticator app. "
+                         "If you did not ask for this, contact support.")
     db.commit()
     return {"ok": True}
 

@@ -1,0 +1,30 @@
+# Temporary: renders the Technical Documentation .docx to PDF and page images so the layout can be checked. Remove once checked.
+name: Render Technical Documentation (temporary)
+on:
+  push:
+    branches: [td-v2-simplified-design]
+    paths:
+      - '.github/workflows/render-td.yml'
+      - 'Preliminary Technical Documentation/*.docx'
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LibreOffice and PDF tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer poppler-utils fonts-liberation fonts-noto-core
+      - name: Convert to PDF and page images
+        run: |
+          mkdir -p out
+          cp "Preliminary Technical Documentation/FYP-26-S4-35_Technical_Documentation_v2.docx" out/doc.docx
+          cd out
+          soffice --headless --convert-to pdf doc.docx
+          pdfinfo doc.pdf > info.txt
+          pdftoppm -r 60 -png doc.pdf page
+      - uses: actions/upload-artifact@v4
+        with:
+          name: render-td
+          path: out/
+          retention-days: 3

@@ -25,6 +25,7 @@ export default function Merchant() {
 }
 
 function Detail({ id, onClose, onChange }: { id: string; onClose: () => void; onChange: () => void }) {
+  const ask = useMfa()
   const { data, error, reload } = useLoad<any>(`/api/merchant/transactions/${id}`)
   const [amt, setAmt] = useState('')
   const [err, setErr] = useState('')
@@ -35,7 +36,11 @@ function Detail({ id, onClose, onChange }: { id: string; onClose: () => void; on
       if (!/^\d+(\.\d{1,2})?$/.test(amt.trim())) { setErr('Enter the refund as a plain amount such as 5 or 5.50, without a currency sign.'); return }
       body = { amount_cents: Math.round(parseFloat(amt) * 100) }
     }
-    try { await api(`/api/merchant/transactions/${id}/refund`, { body }); setAmt(''); reload(); onChange() } catch (x: any) { setErr(x.message) }
+    const cents = body.amount_cents ?? data.amount_cents - data.refunded_cents
+    try {
+      if (cents >= data.refund_mfa_cents) { const c = await ask(`Refund ${money(cents)}. Large refunds need a fresh authenticator code.`); if (!c) return; body.mfa_code = c }
+      await api(`/api/merchant/transactions/${id}/refund`, { body }); setAmt(''); reload(); onChange()
+    } catch (x: any) { setErr(x.message) }
   }
   if (!data) return <div className="card">{error || 'Loading…'}</div>
   return (

@@ -24,6 +24,7 @@ start_one() {  # name dir command...
 
 case "${1:-start}" in
   start)
+    VAULT_SEALING_SECRET="${VAULT_SEALING_SECRET:-dev-vault-sealing-secret-change-me}" \
     VAULT_DATABASE_URL="${VAULT_DATABASE_URL:-sqlite:///$ROOT/.run/vault_db.sqlite}" ACQUIRER_URL=http://127.0.0.1:8002 ACQUIRER_TIMEOUT="${ACQUIRER_TIMEOUT:-4}" \
       start_one vault vault "$PY" -m uvicorn app.main:app --port 8001 --log-level warning
     ACQUIRER_DATABASE_URL="sqlite:///$ROOT/.run/acquirer.sqlite" API_INTERNAL_URL=http://127.0.0.1:8000 \

@@ -9,7 +9,7 @@ import Merchant from './pages/Merchant'
 import { Analyst, Admin } from './pages/Backoffice'
 import Verify from './pages/Verify'
 import Account from './pages/Account'
-import { DevInbox, Home, VerifyEmail } from './pages/Misc'
+import { DevInbox, Home, Privacy, VerifyEmail } from './pages/Misc'
 
 export type User = { id: string; email: string; name: string; role: string; email_verified?: boolean; merchant: { id: string; name: string; status: string } | null }
 type AuthCtx = { user: User | null; loading: boolean; refresh: () => Promise<void>; setUser: (u: User | null) => void }
@@ -53,6 +53,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const refresh = async () => { try { setUser((await api('/api/auth/me')).user) } finally { setLoading(false) } }
   useEffect(() => { refresh() }, [])
+  useEffect(() => { const f = () => setUser(u => (u ? null : u)); window.addEventListener('spg-unauth', f); return () => window.removeEventListener('spg-unauth', f) }, [])
   const bare = useLocation().pathname.startsWith('/checkout/')
   return (
     <Ctx.Provider value={{ user, loading, refresh, setUser }}>
@@ -73,6 +74,7 @@ export default function App() {
           <Route path="/backoffice/review" element={<Guard roles={['ANALYST', 'ADMIN']}><Analyst /></Guard>} />
           <Route path="/admin/*" element={<Guard roles={['ADMIN']}><Admin /></Guard>} />
           <Route path="/verify-email" element={<VerifyEmail />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="/dev/inbox" element={<DevInbox />} />
           <Route path="*" element={<div className="narrow"><h2>Page not found</h2><Link to="/">Go home</Link></div>} />
         </Routes>
