@@ -24,7 +24,7 @@ os.makedirs("data", exist_ok=True)
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {})
 Session = sessionmaker(engine, expire_on_commit=False)
 signing_key = load_or_create_ec(os.path.join(SECRETS_DIR, "acquirer_ec.pem"))
-# Publish the public key as a file. SPG pins this file (spg-api and spg-vault read it; on two VMs it is copied once at set-up).
+# Publish the public key as a file. SPG pins this file (spg-api and spg-vault read it from the shared "acquirer" volume).
 with open(os.path.join(SECRETS_DIR, "acquirer_public.pem"), "w") as _f:
     _f.write(ec_public_pem(signing_key))
 

@@ -1,19 +1,17 @@
-# One-machine run checked on macOS (Docker Desktop). The 2-VM layout and the Nginx access-log change have not been run. See ../README.md.
-# One host, two VMs (see the physical architecture figure in the TD):
-#   VM 1 "app":   profile app    nginx, spg-api, spg-worker, postgres (spg_db), redis, mailpit, demo-store, acquirer-sim
-#   VM 2 "vault": profile vault  spg-vault, vault-postgres (vault_db)
-# Everything on one machine:  COMPOSE_PROFILES=app,vault docker compose up --build   (the default in .env.example)
-# Two VMs: see "One host, two VMs" in ../README.md. In short: VM 1 gets COMPOSE_PROFILES=app, VAULT_HOST=<VM 2 address>,
-# VAULT_PORT=8101. VM 2 gets COMPOSE_PROFILES=vault, ACQUIRER_HOST=<VM 1 address>, ACQUIRER_PORT=8102, the same SERVICE_KEY and
-# ACQUIRER_KEY, its own VAULT_SEALING_SECRET, and one file copied once from VM 1: the acquirer's public key (volume "acquirer").
-# VM 2 never gets SEALING_SECRET.
+# One machine (the URS asks for a single virtual machine behind a reverse proxy). Run: docker compose up --build
+# The one-machine run was checked by hand on macOS (Docker Desktop) before the vault got its own database network; see TESTING.md.
+# The card vault is kept apart inside the machine:
+#   - vault_db sits on its own network ("vaultdb") that only spg-vault joins, so no other container can even reach it;
+#   - only spg-vault gets VAULT_SEALING_SECRET (opens the master key) and the vault_db password;
+#   - spg-api reaches the vault only through signed calls, and never sees a card number.
+# Production would move the vault to its own host or cloud account with a hardware key store (TD 6.11.1).
 name: spg
 x-api-env: &api-env
   SEALING_SECRET: ${SEALING_SECRET:-dev-sealing-secret-change-me}   # seals MFA secrets, webhook secrets and the receipt key in spg_db
   SERVICE_KEY: ${SERVICE_KEY:-dev-service-key-change-me}            # signs calls to spg-vault (the vault has the same value)
   DATABASE_URL: postgresql+psycopg://spg_app:${SPG_DB_PASSWORD:-spg_app_pw_change_me}@postgres:5432/spg_db
   REDIS_URL: redis://redis:6379/0
-  VAULT_INTERNAL_URL: http://${VAULT_HOST:-spg-vault}:${VAULT_PORT:-8001}
+  VAULT_INTERNAL_URL: http://spg-vault:8001
   ACQUIRER_INTERNAL_URL: http://acquirer-sim:8002
   ACQUIRER_PUBLIC_KEY_FILE: /run/acquirer/acquirer_public.pem   # pinned bank key, published by acquirer-sim
   PUBLIC_URL: http://localhost:8080
@@ -30,19 +28,17 @@ x-api-env: &api-env
 services:
   nginx:
     image: nginx:1.27-alpine
-    profiles: [app]
     ports: ["8080:8080", "8001:8001", "8002:8002"]
     volumes: ["./nginx.conf:/etc/nginx/templates/default.conf.template:ro"]   # host names are filled in from the environment
     environment:
       API_HOST: spg-api
-      VAULT_HOST: ${VAULT_HOST:-spg-vault}
-      VAULT_PORT: ${VAULT_PORT:-8001}
+      VAULT_HOST: spg-vault
+      VAULT_PORT: "8001"
       ACQUIRER_HOST: acquirer-sim
     depends_on: [spg-api, acquirer-sim]
     networks: [edge, internal]
 
   spg-api:
-    profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.api }
     environment: *api-env
     volumes: ["acquirer:/run/acquirer:ro"]
@@ -52,7 +48,6 @@ services:
     networks: [internal]
 
   spg-worker:
-    profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.api }
     command: ["python", "-m", "app.worker"]
     environment: *api-env
@@ -61,12 +56,11 @@ services:
     networks: [internal]
 
   spg-vault:
-    profiles: [vault]
     build: { context: .., dockerfile: infra/Dockerfile.vault }
     environment:
       SERVICE_KEY: ${SERVICE_KEY:-dev-service-key-change-me}         # checks calls from spg-api
       VAULT_DATABASE_URL: postgresql+psycopg://vault_app:${VAULT_DB_PASSWORD:-vault_app_pw_change_me}@vault-postgres:5432/vault_db
-      ACQUIRER_URL: http://${ACQUIRER_HOST:-acquirer-sim}:${ACQUIRER_PORT:-8002}
+      ACQUIRER_URL: http://acquirer-sim:8002
       ALLOWED_PARENT_ORIGINS: http://localhost:8080
       FINGERPRINT_SECRET: ${FINGERPRINT_SECRET:-dev-fingerprint-secret}
       VAULT_SEALING_SECRET: ${VAULT_SEALING_SECRET:-dev-vault-sealing-secret-change-me}   # seals the vault master keys; spg-api never gets this value
@@ -74,15 +68,12 @@ services:
       ACQUIRER_PUBLIC_KEY_FILE: /run/acquirer/acquirer_public.pem     # pinned key for checking the acquirer's signed replies
       TRUST_PROXY: "1"
     volumes: ["acquirer:/run/acquirer:ro"]
-    ports: ["8101:8001"]   # VM 1 reaches the vault here when it runs on its own VM (VAULT_PORT=8101). Allow only VM 1 in the firewall
     depends_on:
       vault-postgres: { condition: service_healthy }
-    networks: [internal]
+    networks: [internal, vaultdb]
 
   acquirer-sim:
-    profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.acquirer }
-    ports: ["8102:8002"]   # VM 2 reaches the acquirer here (ACQUIRER_PORT=8102). Calls are HMAC-signed; allow only VM 2 in the firewall
     environment:            # an outside party: its own key and folder only, never SPG's sealing secret or service keys
       ACQUIRER_KEY: ${ACQUIRER_KEY:-dev-acquirer-key-change-me}
       ACQUIRER_SECRETS_DIR: /run/acquirer
@@ -92,7 +83,6 @@ services:
 
   postgres:                    # spg_db: everything except card numbers
     image: postgres:16-alpine
-    profiles: [app]
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_admin_pw_change_me}
       DB_NAME: spg_db
@@ -104,7 +94,6 @@ services:
 
   vault-postgres:              # vault_db: tokens, encrypted card numbers, wrapped keys. Its own server, user and volume.
     image: postgres:16-alpine
-    profiles: [vault]
     environment:
       POSTGRES_PASSWORD: ${VAULT_POSTGRES_PASSWORD:-vault_admin_pw_change_me}
       DB_NAME: vault_db
@@ -112,21 +101,18 @@ services:
       DB_PASSWORD: ${VAULT_DB_PASSWORD:-vault_app_pw_change_me}
     volumes: ["vaultpg:/var/lib/postgresql/data", "./init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres"], interval: 3s, retries: 20 }
-    networks: [internal]
+    networks: [vaultdb]        # only spg-vault can reach this database
 
-  redis:
+  redis:                       # shared counters (rate limits, fraud velocity, replay list) so spg-api can run as more than one copy
     image: redis:7-alpine
-    profiles: [app]
     networks: [internal]
 
   mailpit:
     image: axllent/mailpit:latest
-    profiles: [app]
     ports: ["8025:8025"]      # web inbox for step-up codes and receipts
     networks: [internal]
 
   demo-store:                  # the pretend merchant; not part of SPG
-    profiles: [app]
     build: { context: .., dockerfile: infra/Dockerfile.store }
     environment:
       SPG_API_URL: http://spg-api:8000
@@ -139,5 +125,8 @@ services:
     ports: ["8003:8003"]
     networks: [internal]
 
-networks: { edge: {}, internal: {} }
+networks:
+  edge: {}
+  internal: {}
+  vaultdb: { internal: true }   # no route out, and only spg-vault and vault-postgres are members
 volumes: { pgdata: {}, vaultpg: {}, acquirer: {} }

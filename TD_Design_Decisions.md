@@ -233,3 +233,24 @@ Method: every URS use case and PRD requirement was traced to the code and the te
 **Documents:** TD v2.3 (6.11, 6.11.1 rows for signed merchant requests, internal calls, MFA, rate limits; API description; 271-step test). User Manual v1.3 (4.10.6 text; new API keys screenshot and authenticator prompt screenshot; revision record). Smoke test: 271 checks, passing on SQLite and PostgreSQL 16.
 
 **Page layout (both documents):** Word's standard "Normal" margins on every page (2.54 cm all round, header and footer 1.25 cm). The pages with wide diagrams stay landscape, now with the same margins, so the sequence diagrams keep readable text; their pictures were scaled to the new text area (at most about 7% smaller).
+
+## One VM and the tool list (12 December 2026)
+
+**Question:** is a second VM for the vault needed, and which tools are fundamentals? **Rule used:** follow the URS and ProjReqms; where they mention something that is hard to build and is not itself a security control, record it as deferred for the prototype instead of dropping it silently.
+
+**One VM.** URS Operating Environment 3 and ProjReqms section 5 ask for "a single virtual machine ... behind a reverse proxy". The TD had moved to two VMs, which were never run and caused most of the deployment complexity (key copying, ports, firewall rules). Now: one VM, one `docker compose up`. The vault stays apart inside the machine: `vault-postgres` is on its own Docker network (`vaultdb`, internal) that only `spg-vault` joins; only `spg-vault` gets `VAULT_SEALING_SECRET`; spg-api reaches the vault only by signed calls. The limit (someone with the whole VM reaches both halves) is written in TD 6.2, with the production answer (own host or cloud account, hardware key store).
+
+**Redis stays.** Not named in the Submissions, but URS 4.5 / ProjReqms Scalability ask for stateless services that can run as more copies behind the proxy; Redis holds the shared rate limits, velocity counters and replay list that make that possible.
+
+| Item | In the Submissions? | Decision |
+|---|---|---|
+| Second VM | No (single VM asked for) | Removed |
+| CI pipeline, unit tests, 70% coverage | ProjReqms IT-07, Maintainability, Definition of Done; URS 4.4 | Deferred (TD 9.2); the smoke test is the check |
+| Secret scanning (gitleaks) | ProjReqms IT-08 | Deferred |
+| Uptime monitor, fault injection | ProjReqms Reliability; URS 4.2 | Deferred |
+| Anomaly-detection model, scikit-learn/pandas/Jupyter | ProjReqms scope, FRD-06; URS calls it optional | Design only; URS rules-only path |
+| Passkeys | URS, ProjReqms | Optional after HTTPS |
+| k6, OWASP ZAP, dependency scans, SSL scan | ProjReqms IT-08, IT-10, NFR table; URS 4.3 | Kept, planned before the final submission |
+| Trivy, Vitest, Playwright, pytest, UptimeRobot, the CI/CD figure | No (tools, not requirements) | Removed |
+
+**Documents:** TD v2.4 (6.1, 6.2 with a new Figure 3, Figure 4 labels, 6.10, 6.11.1 rows, 9.1, new 9.2 "Deferred for the Prototype" table replacing the CI/CD figure, 5.x rows). Figure 31 also corrected: the vault master key and the receipt key are sealed by two different secrets. README, `.env.example` and `infra/TESTING.md` (Part B now checks the vault's isolation on one machine). Not run here: Docker Compose (images cannot be downloaded in this environment).
