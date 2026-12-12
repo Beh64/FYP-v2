@@ -275,3 +275,15 @@ Fixed:
 ## Wireframes from the prototype (12 December 2026, evening)
 
 The TD wireframes (Figures 34-49) had been drawn by hand and had drifted from the built screens (for example the checkout note still offered saved cards). They are now made from the running prototype: each screen is rendered with a grey wireframe stylesheet, framed in a browser outline, with yellow notes on the design choices. Figure 48 shows the admin merchants page with the audit log and keys screens beside it; Figure 49 shows the checkout, step-up and outcome pages at 360 px. TD, User Manual and README also checked for the same test cards (14, matching the vault's allow-list), demo accounts and ports. TD v2.8.
+
+## Team wording fixes adopted (12 December 2026)
+
+The team's TD v2.9 and User Manual v1.6 replace the repo copies. Each new claim was checked against the code before adoption.
+- TD 6.12 and the threat table: fraud detection is rules-based scoring (0-100). The Isolation Forest model is future work only; it is not implemented or evaluated.
+- TD 6.11: the CVC is held in vault memory for up to 60 seconds and never written to disk or the database.
+- Manual 1.2: setup commands use Git Bash on Windows instead of PowerShell.
+- Manual 2.5: the vault, not the API or the merchant, receives the card number and forwards it to the simulated acquirer.
+- Manual 4.6.4: QR payment opens a simulated bank page, not a real PayNow/SGQR payment.
+- Manual 4.12.3: Verify chain detects changes that break the recorded hash chain. Someone with full database control could rewrite the whole chain (see TD 6.11.1).
+- Manual Contents: the 2.8 page number corrected (7, not 8). Manual PDF regenerated.
+- Slide 10: step-up and held-payment review are shown as two separate demo scenarios, because a correct step-up code goes straight to authorisation. Slides PDF regenerated.
