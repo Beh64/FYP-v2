@@ -287,3 +287,12 @@ The team's TD v2.9 and User Manual v1.6 replace the repo copies. Each new claim 
 - Manual 4.12.3: Verify chain detects changes that break the recorded hash chain. Someone with full database control could rewrite the whole chain (see TD 6.11.1).
 - Manual Contents: the 2.8 page number corrected (7, not 8). Manual PDF regenerated.
 - Slide 10: step-up and held-payment review are shown as two separate demo scenarios, because a correct step-up code goes straight to authorisation. Slides PDF regenerated.
+
+## Cross-document check: TD, User Manual and slides (12 December 2026)
+
+Every claim on the ten slides was checked against the TD, the User Manual and the code: fraud bands (0-39, 40-59, 60-84, 85-100), the seven default rules, step-up (6 digits, 5 minutes, 3 tries), Ed25519 receipts, the 271-step smoke test, Nginx rate limits, fail-safe holding, the deferred items, and the TD figure numbers the slides cite (35, 37, 38, 41, 44). The manual's demo-store score table gives the scores for both demo scenarios (S$1,299 with a new card = 40, step-up; card ...0101 = 60, held).
+
+Fixed:
+- TD Figure 32 (fraud scoring pipeline) drew the anomaly model as an optional step and listed an "amount vs customer average" feature and a stored "model version", none of which the code has. Redrawn from api/app/fraud.py: the features the code builds, the seven default rules, and the model shown apart as future work, not built. TD v2.10.
+- Slide 9 (roadmap): the CI pipeline moved to "Before the final submission", as TD 9.2 says; saved cards are listed as design only (TD 5.3) rather than under 9.2.
+- Slide 5: the administrator rotates the receipt-signing key and the vault master key (the names the TD and manual use).
