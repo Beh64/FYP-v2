@@ -296,3 +296,9 @@ Fixed:
 - TD Figure 32 (fraud scoring pipeline) drew the anomaly model as an optional step and listed an "amount vs customer average" feature and a stored "model version", none of which the code has. Redrawn from api/app/fraud.py: the features the code builds, the seven default rules, and the model shown apart as future work, not built. TD v2.10.
 - Slide 9 (roadmap): the CI pipeline moved to "Before the final submission", as TD 9.2 says; saved cards are listed as design only (TD 5.3) rather than under 9.2.
 - Slide 5: the administrator rotates the receipt-signing key and the vault master key (the names the TD and manual use).
+
+## Final check before submission (12 December 2026)
+
+Checked in all three documents: heading numbering, figure numbering and every figure and section reference (including the manual's references into TD 6.11.1 and 9.2), Contents page numbers, blank pages, captions split from their figures, headings stranded at a page bottom, placeholders, and wording left over from removed features. Shared facts were checked against the code: lockout (5 tries, 15 minutes), 15-minute idle timeout and 8-hour session limit, 8 recovery codes, held payments expiring after 7 days, the S$500 refund code, the webhook retry schedule, the 14 test cards, the fraud bands and the step-up limits. The slide order matches its agenda, and the slide 6 architecture picture is TD Figure 3.
+
+Fixed: in the User Manual the heading 4.10.2 Transactions sat alone at the bottom of page 40, apart from its screenshot; it now starts page 41. Layout only, so the manual stays v1.6.
