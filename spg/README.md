@@ -204,6 +204,18 @@ Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 800
 
 ## Tests
 
+There are two ways to test, one for each way of running SPG. **Use only one at a time**: stop the other first, because both use ports 8001 to 8003. Run test commands one line at a time.
+
+| | Without Docker (`run_dev.sh`) | With Docker Compose |
+|---|---|---|
+| Full automated test (`tests/smoke_test.py`, 271 checks) | Yes | **No**. It fakes shopper IP addresses (Nginx hides them), uses the dev inbox page (off in Docker) and edits the SQLite file directly. |
+| Merchant API demo (`tests/demo_api.py`, 10 checks) | Yes, on port 8000 | Yes, on port 8080 (see below) |
+| Step-by-step function checks | `Presentation Slides/FYP-26-S4-35_SPG_Demo_Guide.md` | `infra/TESTING.md` |
+
+### Testing without Docker
+
+From the `spg` folder, with the virtual environment active (`source .venv/bin/activate` on macOS, `source .venv/Scripts/activate` in Windows Git Bash):
+
 ```bash
 ./run_dev.sh start
 python tests/smoke_test.py
@@ -211,7 +223,37 @@ python tests/demo_api.py
 ./run_dev.sh stop
 ```
 
-`smoke_test.py` runs 271 end-to-end checks and plays every actor (it needs pyotp and httpx, installed in the quick start). `demo_api.py` is a 10-step merchant API demo for presentations (signing, replay, idempotency, tampering). Run them only against the no-Docker stack, with the virtual environment active. Behind Nginx every request would look like one shopper, and the smoke test edits the database directly. The test creates its own users, merchants and payments, and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. Use `rm -rf .run demo_store/data` for a clean slate afterwards. A slide-by-slide presentation run sheet is in `Presentation Slides/FYP-26-S4-35_SPG_Demo_Guide.md` at the top of the repo. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
+The last line of `smoke_test.py` should be `271 passed, 0 failed` (about 5 minutes); `demo_api.py` prints 10 `[PASS]` lines. `smoke_test.py` plays every actor and needs pyotp and httpx (installed in the quick start). It creates its own users, merchants and payments, puts back the one demo setting it changes (the "New card" rule) and rotates the signing keys, so key versions go up. Afterwards reset with `./run_dev.sh stop`, then `rm -rf .run demo_store/data`. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
+
+### Testing with Docker
+
+Start the stack (see "Run it with Docker Compose"), then work in a **second** Terminal or Git Bash window, because the first one shows the logs and closing it stops SPG. Alternatively start it with `docker compose up -d --build`, which runs it in the background so one window is enough. With Docker, SPG is at **<http://localhost:8080>**, the inbox (step-up codes, emails) is Mailpit at **<http://localhost:8025>**, and the demo store is still <http://localhost:8003>.
+
+1. Health, from `spg/infra`:
+
+```bash
+docker compose ps
+curl -s http://localhost:8080/api/health
+```
+
+Expected: 10 containers running (both Postgres `healthy`), and `{"ok":true,"service":"spg-api"}`.
+
+2. Merchant API demo, from the `spg` folder (one level up from `infra`). macOS Terminal or Windows Git Bash:
+
+```bash
+SPG_URL=http://localhost:8080 python3 tests/demo_api.py
+```
+
+Windows PowerShell: `$env:SPG_URL="http://localhost:8080"` and then `python tests/demo_api.py`. Expected: 10 `[PASS]` lines. Only the Python standard library is needed, so no virtual environment.
+
+3. The function-by-function checks (card vault, payments, step-up, review, webhooks, QR, receipts and audit log, merchant and admin tools) and the vault isolation checks are in **`infra/TESTING.md`**, with the expected result of each. The `docker compose exec` commands there are run from `spg/infra`.
+
+4. Reset to clean data afterwards (this deletes everything except the demo accounts):
+
+```bash
+docker compose down -v
+docker compose up -d --build
+```
 
 ## Demo accounts
 

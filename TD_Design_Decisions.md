@@ -321,3 +321,6 @@ Pasting the quick start into the macOS terminal failed with `zsh: parse error ne
 
 ## demo_api.py works with Docker Compose too (2026-12-18)
 `spg/tests/demo_api.py` reads an optional `SPG_URL` (default `http://localhost:8000`), so it can run against the Compose stack with `SPG_URL=http://localhost:8080 python3 tests/demo_api.py`. It also runs on Python 3.9 now. No application code changed.
+
+## Docker testing made explicit (2026-12-18)
+README "Tests" now has two parts, "Testing without Docker" and "Testing with Docker", with a table of which test works where (`smoke_test.py` only without Docker; `demo_api.py` on both, with `SPG_URL=http://localhost:8080` for Docker). `infra/TESTING.md` gained Part C: every function checked in presentation order on Docker (C1 to C24), with Docker addresses (8080, Mailpit 8025) and `docker compose exec` database checks. The demo guide points Docker users to Part C. No code changed.

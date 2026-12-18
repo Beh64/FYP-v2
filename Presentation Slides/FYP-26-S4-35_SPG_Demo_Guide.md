@@ -1,5 +1,7 @@
 # SPG Prototype Demo Guide
 
+**Running with Docker?** Use `spg/infra/TESTING.md` Part C instead of the commands below (same order, port 8080, inbox on 8025).
+
 Run sheet for presenting `FYP-26-S4-35_SPG_Functions_and_Security.pptx` (in this folder) with the SPG running live.
 For each function: show the **diagram slide**, do the **live demo**, then show the **code slide** and explain why it is secure.
 Code line numbers refer to files in `spg/` on branch `td-v2-simplified-design`; diagram pages refer to TD v2.11.
@@ -190,4 +192,4 @@ Function 1 (`python tests/demo_api.py`), Function 2 (iframe and Network tab), Fu
 - **"Code already used":** wait for the next 30-second code.
 - **A page does not load:** `./run_dev.sh status`, then read the `.run/*.log` files. `Address already in use` means an old SPG is still running: `./run_dev.sh stop` or close that terminal.
 - **`ModuleNotFoundError`:** the virtual environment is not active (`source .venv/bin/activate`).
-- **Docker:** `tests/demo_api.py` and the commands above use the no-Docker stack (port 8000, SQLite files in `.run/`). They do not work against Docker Compose unchanged.
+- **Docker:** this guide uses the no-Docker stack (SPG on port 8000, SQLite files in `.run/`). To present with Docker Compose instead, follow `spg/infra/TESTING.md` Part C: the same functions in the same order, with SPG on port 8080, the inbox at <http://localhost:8025>, `SPG_URL=http://localhost:8080 python3 tests/demo_api.py`, and `docker compose exec` commands for the database checks. Reset with `docker compose down -v`, then `docker compose up -d --build`.
