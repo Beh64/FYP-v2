@@ -306,3 +306,9 @@ Fixed: in the User Manual the heading 4.10.2 Transactions sat alone at the botto
 ## Audit-log trigger wording (12 December 2026)
 
 A team member's fix to the TD 6.11.1 audit-log row was adopted (TD v2.11). The old text said "a dropped trigger is caught by the chain", which overstated it: verify_chain (api/app/audit.py) recomputes every row's hash and checks for missing sequence numbers, but does not check that the trigger exists, so removing the trigger alone is not detected. The new text: while active, the trigger blocks updates and deletes; chain verification detects changes that break the recorded hashes; removing the trigger alone does not change those hashes. User Manual 4.12.3, the slides and the README already said this and needed no change. Final check rerun on all three documents: structure, references, Contents pages, layout and shared facts all pass.
+
+## Presentation and demo files added to the repo (2026-12-18)
+- `Presentation Slides/FYP-26-S4-35_SPG_Functions_and_Security.pptx`: 34-slide prototype deck (for each of the 11 implemented functions: TD sequence or activity diagram, the code, and why it is secure).
+- `Presentation Slides/FYP-26-S4-35_SPG_Demo_Guide.md`: live demo run sheet that follows that deck (macOS and Windows commands).
+- `spg/tests/demo_api.py`: 10-step merchant API demo (signing, replay, idempotency, tampering, checkout link). Run from `spg` with `python tests/demo_api.py` against the no-Docker stack.
+- No SPG application code changed. `spg/.gitignore` now also ignores `.venv/`.

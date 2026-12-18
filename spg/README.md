@@ -13,6 +13,7 @@ spg/
   common/        spgcommon: HMAC request signing, sealing, ECDSA helpers shared by the services
   infra/         docker-compose.yml, nginx.conf, Dockerfiles, .env.example
   tests/         smoke_test.py: plays every actor against a running stack (271 checks)
+                 demo_api.py: live merchant-API demo (signed, replayed, tampered, idempotent requests)
   run_dev.sh     start everything without Docker (SQLite, in-memory counters)
 ```
 
@@ -114,10 +115,11 @@ Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 800
 ```bash
 ./run_dev.sh start
 python tests/smoke_test.py          # 271 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
+python tests/demo_api.py            # 10-step merchant API demo for presentations (standard library only)
 ./run_dev.sh stop
 ```
 
-Run it only against the no-Docker stack. Behind Nginx every request would look like one shopper, and the test edits the database directly. The test creates its own users, merchants and payments, and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. Use `rm -rf .run demo_store/data` for a clean slate afterwards. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
+Run it only against the no-Docker stack. Behind Nginx every request would look like one shopper, and the test edits the database directly. The test creates its own users, merchants and payments, and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. Use `rm -rf .run demo_store/data` for a clean slate afterwards. A slide-by-slide presentation run sheet is in `Presentation Slides/FYP-26-S4-35_SPG_Demo_Guide.md` at the top of the repo. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
 
 ## Demo accounts
 
