@@ -23,31 +23,117 @@ The **Preliminary User Manual** (`Preliminary User Manual/` in the repository ro
 
 You need **Python 3.11 or newer** and **Node.js 20.19 or newer** (or 22). Nothing else. Databases are SQLite files in `spg/.run/`.
 
+Paste the commands **one line at a time**. Do not paste explanations or `#` notes into the terminal: the macOS terminal (zsh) stops with `parse error near '#'` or waits at `quote>` (press Ctrl+C to get out), and nothing runs.
+
+### macOS (Terminal)
+
+1. Install Python 3.12 from <https://www.python.org/downloads/> (the `python3` that comes with macOS is 3.9, which is too old) and Node.js LTS from <https://nodejs.org/>. Check with `python3.12 --version` and `node --version`.
+2. Get the code (skip this step if you already have the `FYP-v2` folder):
+
 ```bash
+cd ~
 git clone https://github.com/Beh64/FYP-v2.git
-cd FYP-v2
-git checkout td-v2-simplified-design        # until this branch is merged into main
-cd spg
-
-python3 -m venv .venv                       # Windows (Git Bash): python -m venv .venv
-source .venv/bin/activate                   # Windows (Git Bash): source .venv/Scripts/activate
-pip install -r infra/requirements-api.txt -r infra/requirements-vault.txt
-
-(cd web && npm install && npm run build)    # builds the web app; spg-api serves it
-
-./run_dev.sh start                          # starts all five programs, takes a few seconds
-./run_dev.sh status                         # every line should say 200
 ```
 
-Then open **<http://localhost:8003>** (the demo store) and follow "Your first payment" below. When you are done:
+3. Go to the `spg` folder on the right branch (`td-v2-simplified-design`, until it is merged into `main`):
+
+```bash
+cd ~/FYP-v2
+git checkout td-v2-simplified-design
+git pull
+cd spg
+```
+
+4. One-time setup: create the Python environment, install the packages, and build the web app:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r infra/requirements-api.txt -r infra/requirements-vault.txt
+cd web
+npm install
+npm run build
+cd ..
+```
+
+5. Start everything and check it. Every status line should say 200; if one does not, wait a few seconds and run `status` again.
+
+```bash
+./run_dev.sh start
+./run_dev.sh status
+```
+
+6. Open **<http://localhost:8003>** (the demo store) and follow "Your first payment" below. To stop:
 
 ```bash
 ./run_dev.sh stop
 ```
 
-Come back later with `source .venv/bin/activate` and `./run_dev.sh start` from the `spg` folder (the `pip install` and `npm` steps are one-time). For a clean slate run `./run_dev.sh stop && rm -rf .run demo_store/data`, then start again.
+**Next time** (setup is already done), open Terminal and run:
 
-**Windows:** use Git Bash or WSL, and a Python from python.org. If `./run_dev.sh stop` leaves a port busy, close the Git Bash window. The script was written to work in Git Bash but was only tested on Linux.
+```bash
+cd ~/FYP-v2/spg
+source .venv/bin/activate
+./run_dev.sh start
+```
+
+### Windows (Git Bash)
+
+`run_dev.sh` is a bash script, so use **Git Bash** (installed with Git for Windows from <https://git-scm.com/download/win>), not Command Prompt or PowerShell. WSL also works; inside WSL follow the macOS steps with `python3` in place of `python3.12`.
+
+1. Install Python 3.12 from <https://www.python.org/downloads/> (tick **"Add python.exe to PATH"** in the installer) and Node.js LTS from <https://nodejs.org/>. Open a new Git Bash window and check with `python --version` and `node --version`.
+2. Get the code (skip this step if you already have the `FYP-v2` folder):
+
+```bash
+cd ~
+git clone https://github.com/Beh64/FYP-v2.git
+```
+
+3. Go to the `spg` folder on the right branch:
+
+```bash
+cd ~/FYP-v2
+git checkout td-v2-simplified-design
+git pull
+cd spg
+```
+
+4. One-time setup:
+
+```bash
+python -m venv .venv
+source .venv/Scripts/activate
+pip install -r infra/requirements-api.txt -r infra/requirements-vault.txt
+cd web
+npm install
+npm run build
+cd ..
+```
+
+5. Start everything and check it (every line should say 200):
+
+```bash
+./run_dev.sh start
+./run_dev.sh status
+```
+
+6. Open **<http://localhost:8003>** in your browser. To stop: `./run_dev.sh stop`. If a port stays busy afterwards, close the Git Bash window.
+
+**Next time:**
+
+```bash
+cd ~/FYP-v2/spg
+source .venv/Scripts/activate
+./run_dev.sh start
+```
+
+The script was written to work in Git Bash but was only tested on Linux and macOS.
+
+### Both systems
+
+- **Clean slate** (delete all test data): `./run_dev.sh stop`, then `rm -rf .run demo_store/data`, then start again.
+- Once `.venv` is active, `python` points to the right Python on both macOS and Windows, so later commands in this README use plain `python`.
+- Before the first `git checkout`, `cd ~/FYP-v2` must work: if `git clone` failed or was never run, that folder does not exist yet.
 
 **If something does not start:** read `.run/api.log`, `.run/vault.log`, `.run/acquirer.log`, `.run/store.log` and `.run/worker.log`. The usual cause is a port already in use (8000 to 8003) or a Python older than 3.11.
 
@@ -98,11 +184,11 @@ Any other number is refused by the vault (sandbox allow-list). The shopper only 
 
 ```bash
 cd spg/infra
-cp .env.example .env                     # change the secrets if you share the stack
-docker compose up --build                # first build takes several minutes; leave it running
+cp .env.example .env
+docker compose up --build
 ```
 
-Then open <http://localhost:8003> and follow "Your first payment" above. The ports are in the table above. Compose runs two Postgres servers (spg_db for the app, vault_db for the vault), Redis (velocity counters, rate limits), Mailpit (the inbox) and Nginx. Stop it with `docker compose down` (keeps data) or `docker compose down -v` (deletes data; do this after changing a password in `.env`).
+Change the secrets in `.env` if you share the stack. The first build takes several minutes; leave it running. Then open <http://localhost:8003> and follow "Your first payment" above. The ports are in the table above. Compose runs two Postgres servers (spg_db for the app, vault_db for the vault), Redis (velocity counters, rate limits), Mailpit (the inbox) and Nginx. Stop it with `docker compose down` (keeps data) or `docker compose down -v` (deletes data; do this after changing a password in `.env`).
 
 Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 8003.
 
@@ -114,12 +200,12 @@ Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 800
 
 ```bash
 ./run_dev.sh start
-python tests/smoke_test.py          # 271 end-to-end checks; plays every actor (needs pyotp and httpx, installed above)
-python tests/demo_api.py            # 10-step merchant API demo for presentations (standard library only)
+python tests/smoke_test.py
+python tests/demo_api.py
 ./run_dev.sh stop
 ```
 
-Run it only against the no-Docker stack. Behind Nginx every request would look like one shopper, and the test edits the database directly. The test creates its own users, merchants and payments, and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. Use `rm -rf .run demo_store/data` for a clean slate afterwards. A slide-by-slide presentation run sheet is in `Presentation Slides/FYP-26-S4-35_SPG_Demo_Guide.md` at the top of the repo. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
+`smoke_test.py` runs 271 end-to-end checks and plays every actor (it needs pyotp and httpx, installed in the quick start). `demo_api.py` is a 10-step merchant API demo for presentations (signing, replay, idempotency, tampering). Run them only against the no-Docker stack, with the virtual environment active. Behind Nginx every request would look like one shopper, and the smoke test edits the database directly. The test creates its own users, merchants and payments, and puts the one demo setting it changes (the "New card" rule) back. It also rotates the signing keys, so key versions go up. Use `rm -rf .run demo_store/data` for a clean slate afterwards. A slide-by-slide presentation run sheet is in `Presentation Slides/FYP-26-S4-35_SPG_Demo_Guide.md` at the top of the repo. A TOTP code works once, so wait a moment between manual MFA actions if you sign in while the test runs.
 
 ## Demo accounts
 
@@ -136,8 +222,10 @@ Shared password for all: `SpgDemo#2026!`. Every account needs an authenticator c
 To get the current 6-digit code without a phone (the virtual environment from the quick start must be active):
 
 ```bash
-python -c "import pyotp; print(pyotp.TOTP('KRSXG5CTMVRXEZLU').now())"     # use the key of the account you are signing in with
+python -c "import pyotp; print(pyotp.TOTP('KRSXG5CTMVRXEZLU').now())"
 ```
+
+Replace the key with the key of the account you are signing in with.
 
 A TOTP code works once. Sensitive actions (live keys, rule activation, key rotation, KYB decisions, revealing a webhook secret) ask for a fresh code, so wait for the next 30-second code between them.
 

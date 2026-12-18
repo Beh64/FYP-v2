@@ -312,3 +312,6 @@ A team member's fix to the TD 6.11.1 audit-log row was adopted (TD v2.11). The o
 - `Presentation Slides/FYP-26-S4-35_SPG_Demo_Guide.md`: live demo run sheet that follows that deck (macOS and Windows commands).
 - `spg/tests/demo_api.py`: 10-step merchant API demo (signing, replay, idempotency, tampering, checkout link). Run from `spg` with `python tests/demo_api.py` against the no-Docker stack.
 - No SPG application code changed. `spg/.gitignore` now also ignores `.venv/`.
+
+## README run instructions split by system (2026-12-18)
+Pasting the quick start into the macOS terminal failed with `zsh: parse error near '#'`: zsh does not accept `#` notes after commands typed or pasted interactively, so nothing ran. The README quick start now has separate macOS (Terminal) and Windows (Git Bash) steps, with no `#` notes inside any command block (the notes are now sentences under the blocks). macOS uses `python3.12` because the system `python3` is 3.9. The same notes were removed from `infra/TESTING.md`. No code changed.

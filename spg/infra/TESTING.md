@@ -8,9 +8,11 @@ You need Docker with the Compose plugin (Docker Desktop on Windows or macOS is f
 
 ```bash
 cd spg/infra
-cp .env.example .env          # the default secrets are fine for a test
-docker compose up --build     # the first build takes several minutes
+cp .env.example .env
+docker compose up --build
 ```
+
+The default secrets in `.env` are fine for a test. The first build takes several minutes.
 
 Leave that terminal running. Open a second terminal in `spg/infra` for the checks below.
 
