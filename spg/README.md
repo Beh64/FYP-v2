@@ -182,13 +182,19 @@ Any other number is refused by the vault (sandbox allow-list). The shopper only 
 
 ## Run it with Docker Compose
 
+This needs **Docker Desktop** (<https://www.docker.com/products/docker-desktop/>, for macOS or Windows). Install it, **open it, and wait until it says Docker is running** before the commands below; otherwise `docker` is "command not found" or "Cannot connect to the Docker daemon". You do not need Python or Node.js for this way: everything is built inside the containers.
+
+First stop the no-Docker stack if it is running (`./run_dev.sh stop` in `spg`), because both use ports 8001 to 8003.
+
+**macOS** (Terminal) or **Windows** (Git Bash or PowerShell), from the folder that contains `FYP-v2`:
+
 ```bash
-cd spg/infra
+cd FYP-v2/spg/infra
 cp .env.example .env
 docker compose up --build
 ```
 
-Change the secrets in `.env` if you share the stack. The first build takes several minutes; leave it running. Then open <http://localhost:8003> and follow "Your first payment" above. The ports are in the table above. Compose runs two Postgres servers (spg_db for the app, vault_db for the vault), Redis (velocity counters, rate limits), Mailpit (the inbox) and Nginx. Stop it with `docker compose down` (keeps data) or `docker compose down -v` (deletes data; do this after changing a password in `.env`).
+In PowerShell, use `copy .env.example .env` for the second line. Change the secrets in `.env` if you share the stack. The first build takes several minutes; leave that window open, because closing it or pressing Ctrl+C stops the stack. Then open <http://localhost:8003> and follow "Your first payment" above. The ports are in the table above. Compose runs two Postgres servers (spg_db for the app, vault_db for the vault), Redis (velocity counters, rate limits), Mailpit (the inbox) and Nginx. Stop it with `docker compose down` (keeps data) or `docker compose down -v` (deletes data; do this after changing a password in `.env`).
 
 Stop the no-Docker stack first (`./run_dev.sh stop`); both use ports 8001 to 8003.
 

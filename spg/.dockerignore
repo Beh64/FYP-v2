@@ -1,0 +1,13 @@
+.venv
+.run
+data
+**/data
+**/__pycache__
+**/*.pyc
+**/*.db
+**/*.sqlite*
+web/node_modules
+web/dist
+tests
+infra/.env
+.git

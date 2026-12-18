@@ -315,3 +315,6 @@ A team member's fix to the TD 6.11.1 audit-log row was adopted (TD v2.11). The o
 
 ## README run instructions split by system (2026-12-18)
 Pasting the quick start into the macOS terminal failed with `zsh: parse error near '#'`: zsh does not accept `#` notes after commands typed or pasted interactively, so nothing ran. The README quick start now has separate macOS (Terminal) and Windows (Git Bash) steps, with no `#` notes inside any command block (the notes are now sentences under the blocks). macOS uses `python3.12` because the system `python3` is 3.9. The same notes were removed from `infra/TESTING.md`. No code changed.
+
+## Docker build fix: .dockerignore (2026-12-18)
+`spg/.dockerignore` added. Without it, `docker compose up --build` copied the whole `spg` folder into the build, including a local `web/node_modules`. After `npm install` had been run on a Mac or Windows machine (the no-Docker quick start), that folder overwrote the Linux packages installed inside the image, so the web build in `Dockerfile.api` could fail. It also copied `.venv`, `.run` and local databases, which made builds slow. The file excludes those; no Dockerfile or application code changed. The README Docker section now says Docker Desktop must be installed and running, and gives macOS and Windows commands.
