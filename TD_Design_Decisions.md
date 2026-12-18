@@ -318,3 +318,6 @@ Pasting the quick start into the macOS terminal failed with `zsh: parse error ne
 
 ## Docker build fix: .dockerignore (2026-12-18)
 `spg/.dockerignore` added. Without it, `docker compose up --build` copied the whole `spg` folder into the build, including a local `web/node_modules`. After `npm install` had been run on a Mac or Windows machine (the no-Docker quick start), that folder overwrote the Linux packages installed inside the image, so the web build in `Dockerfile.api` could fail. It also copied `.venv`, `.run` and local databases, which made builds slow. The file excludes those; no Dockerfile or application code changed. The README Docker section now says Docker Desktop must be installed and running, and gives macOS and Windows commands.
+
+## demo_api.py works with Docker Compose too (2026-12-18)
+`spg/tests/demo_api.py` reads an optional `SPG_URL` (default `http://localhost:8000`), so it can run against the Compose stack with `SPG_URL=http://localhost:8080 python3 tests/demo_api.py`. It also runs on Python 3.9 now. No application code changed.

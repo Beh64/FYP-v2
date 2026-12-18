@@ -5,18 +5,23 @@ accepts a correctly signed request and refuses replayed, tampered, old, wrongly 
 that an Idempotency-Key retry returns the same payment, and that the checkout link locks the amount.
 
 Run from the spg folder, with the virtual environment active:   python tests/demo_api.py
-Only against the no-Docker stack (run_dev.sh): it uses port 8000 and the default sandbox key secret.
+Without Docker (run_dev.sh) SPG is on port 8000, the default. With Docker Compose SPG is on port 8080:
+    SPG_URL=http://localhost:8080 python3 tests/demo_api.py
+Either way it uses the default sandbox key secret (DEMO_KEY_SECRET, unchanged in infra/.env.example).
 Uses only the Python standard library. Sandbox only: the key below is the published demo store test key.
 """
+from __future__ import annotations
+
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
 import urllib.error
 import urllib.request
 
-SPG = "http://localhost:8000"
+SPG = os.environ.get("SPG_URL", "http://localhost:8000").rstrip("/")
 KEY_ID = "pk_test_demostore"
 SECRET = "sk_test_demo_secret_do_not_use_in_production"   # run_dev.sh default (DEMO_KEY_SECRET)
 PATH = "/v1/payments"
